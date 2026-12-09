@@ -118,7 +118,7 @@
       "id": "zalo",
       "name": "Zalo",
       "package": "com.zing.zalo",
-      "bundle_repo": "zeldrisho/morphe-patches",
+      "bundle_repo": "k4z3x0r/kazexor-patches",
       "bundle_asset": "patches-*.mpp",
       "apkmirror": {
         "org": "vng-corp",

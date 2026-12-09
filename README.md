@@ -21,7 +21,7 @@ version rose.
 | Facebook | SysAdminDoc/HushFacebook |
 | Messenger | SysAdminDoc/HushMessenger |
 | Instagram | SysAdminDoc/HushGram |
-| Zalo | zeldrisho/morphe-patches |
+| Zalo | k4z3x0r/kazexor-patches |
 | Block Blast! | ImNoammm/Noams-Morphe-Patches |
 | CapCut | k4z3x0r/kazexor-patches |
 | Locket | RyuuseiAkira/locket-patches |
