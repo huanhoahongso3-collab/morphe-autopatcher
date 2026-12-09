@@ -23,7 +23,7 @@ version rose.
 | Instagram | SysAdminDoc/HushGram |
 | Zalo | zeldrisho/morphe-patches |
 | Block Blast! | ImNoammm/Noams-Morphe-Patches |
-| CapCut | durgesh0505/chiggi_morphe_patches |
+| CapCut | k4z3x0r/kazexor-patches |
 | Locket | RyuuseiAkira/locket-patches |
 | Proton VPN | hxreborn/morphe-patches |
 
