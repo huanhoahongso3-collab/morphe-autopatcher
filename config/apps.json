@@ -167,6 +167,37 @@
       "version_codes": {
         "20.0.0": 20001600
       }
+    },
+    {
+      "id": "locket",
+      "name": "Locket",
+      "package": "com.locket.Locket",
+      "bundle_repo": "RyuuseiAkira/locket-patches",
+      "bundle_asset": "patches-*.mpp",
+      "apkmirror": {
+        "org": "locket-labs-inc",
+        "repo": "locket-widget"
+      },
+      "apkcombo": {
+        "org": "locket-widget",
+        "repo": "com.locket.Locket"
+      }
+    },
+    {
+      "id": "proton-vpn",
+      "name": "Proton VPN",
+      "package": "ch.protonvpn.android",
+      "bundle_repo": "hxreborn/morphe-patches",
+      "bundle_asset": "patches-*.mpp",
+      "apkmirror": {
+        "org": "proton-technologies-ag",
+        "repo": "protonvpn-secure-and-free-vpn",
+        "release": "proton-vpn-secure-fast-vpn"
+      },
+      "apkcombo": {
+        "org": "proton-vpn",
+        "repo": "ch.protonvpn.android"
+      }
     }
   ]
 }

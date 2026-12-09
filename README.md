@@ -24,6 +24,8 @@ version rose.
 | Zalo | zeldrisho/morphe-patches |
 | Block Blast! | ImNoammm/Noams-Morphe-Patches |
 | CapCut | durgesh0505/chiggi_morphe_patches |
+| Locket | RyuuseiAkira/locket-patches |
+| Proton VPN | hxreborn/morphe-patches |
 
 MicroG-RE is installed/updated straight from `MorpheApp/MicroG-RE` releases (not rebuilt). The manager is built
 from `main` and shipped in the same release; it updates itself. `config/apps.json` is the single source of truth.
