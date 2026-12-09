@@ -77,7 +77,7 @@ def download_stock(app, version, vcode, work, dl_tools):
 
 
 def _download_stock(app, version, vcode, work, dl_tools):
-    """Try sources in order; APKMirror clients first, other stores as fallbacks."""
+    """Try sources in order; Google Play (gplaydl) first, then APKMirror and other stores as fallbacks."""
     dl = Path(work) / "dl"
     errors = []
 
@@ -90,33 +90,8 @@ def _download_stock(app, version, vcode, work, dl_tools):
             return None
         return _first_file(dl, prefix)
 
-    # 1) APKMirror, two independent clients, normal requests, each retried (it fails at random)
-    src = app["apkmirror"]
-    for tool in ("apkmirror", "apkmirror_orig", "apkmirror_fork"):
-        if not dl_tools.get(tool) or not os.path.exists(dl_tools[tool]):
-            continue
-        for typ in ("apk", "bundle"):
-            for n in range(2):
-                spec = {"options": {"outDir": str(dl), "overwrite": True},
-                        "apps": [{"org": src["org"], "repo": src["repo"], "version": version,
-                                  "outFile": app["id"], "type": typ,
-                                  **({"arch": src["arch"]} if src.get("arch") else {})}]}
-                cfg = Path(work) / f"{tool}.json"
-                _fresh(dl)
-                cfg.write_text(json.dumps(spec))
-                f = attempt(f"{tool}/{typ}#{n}", [dl_tools[tool], str(cfg)], app["id"])
-                if f:
-                    return f, "apkmirror"
-                time.sleep(5)
-
-    # 1b) own minimal APKMirror client (logs the HTTP status of each step)
-    f = attempt("apkm", [sys.executable, str(Path(__file__).with_name("apkm.py")), "--org", src["org"], "--repo", src["repo"],
-                         "--release-prefix", src.get("release", ""), "--version", version, "--min-android", str(app.get("min_android", 0)), "--id", app["id"], "--out", str(dl)], app["id"])
-    if f:
-        return f, "apkmirror"
-
-    # 1c) Google Play via gplaydl (needs GPLAYDL_API_KEY). The version always follows the patch bundle:
-    #     exact version code only (bundle or config version_codes), and every download is checked against the wanted versionCode before it is accepted.
+    # 1) Google Play via gplaydl (needs GPLAYDL_API_KEY). The version always follows the patch bundle:
+    #    exact version code only (bundle or config version_codes), and every download is checked against the wanted versionCode before it is accepted.
     if os.environ.get("GPLAYDL_API_KEY"):
         # exact version code: from the bundle (list-versions) or the config's version_codes; never guessed
         code0 = vcode or app.get("version_codes", {}).get(version)
@@ -150,6 +125,31 @@ def _download_stock(app, version, vcode, work, dl_tools):
             for p in parts:
                 os.remove(p)
             return str(bundle), "googleplay"
+
+    # 2) APKMirror, independent clients, normal requests, each retried (it fails at random)
+    src = app["apkmirror"]
+    for tool in ("apkmirror", "apkmirror_orig", "apkmirror_fork"):
+        if not dl_tools.get(tool) or not os.path.exists(dl_tools[tool]):
+            continue
+        for typ in ("apk", "bundle"):
+            for n in range(2):
+                spec = {"options": {"outDir": str(dl), "overwrite": True},
+                        "apps": [{"org": src["org"], "repo": src["repo"], "version": version,
+                                  "outFile": app["id"], "type": typ,
+                                  **({"arch": src["arch"]} if src.get("arch") else {})}]}
+                cfg = Path(work) / f"{tool}.json"
+                _fresh(dl)
+                cfg.write_text(json.dumps(spec))
+                f = attempt(f"{tool}/{typ}#{n}", [dl_tools[tool], str(cfg)], app["id"])
+                if f:
+                    return f, "apkmirror"
+                time.sleep(5)
+
+    # 2b) own minimal APKMirror client (logs the HTTP status of each step)
+    f = attempt("apkm", [sys.executable, str(Path(__file__).with_name("apkm.py")), "--org", src["org"], "--repo", src["repo"],
+                         "--release-prefix", src.get("release", ""), "--version", version, "--min-android", str(app.get("min_android", 0)), "--id", app["id"], "--out", str(dl)], app["id"])
+    if f:
+        return f, "apkmirror"
 
     # 2) Aptoide public API (exact version only, md5-verified)
     f = attempt("aptoide", [sys.executable, str(Path(__file__).with_name("aptoide.py")), app["package"],
