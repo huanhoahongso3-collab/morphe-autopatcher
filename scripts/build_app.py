@@ -90,41 +90,38 @@ def _download_stock(app, version, vcode, work, dl_tools):
             return None
         return _first_file(dl, prefix)
 
-    # 1) Google Play via gplaydl (needs GPLAYDL_API_KEY). The version always follows the patch bundle:
-    #    exact version code only (bundle or config version_codes), and every download is checked against the wanted versionCode before it is accepted.
+    # 1) Google Play via gplaydl (needs GPLAYDL_API_KEY).
+    #    Uses exact versionCode when known (bundle or config version_codes), otherwise downloads
+    #    the current Play Store build and verifies versionName matches the wanted version.
     if os.environ.get("GPLAYDL_API_KEY"):
-        # exact version code: from the bundle (list-versions) or the config's version_codes; never guessed
         code0 = vcode or app.get("version_codes", {}).get(version)
-        cands = [str(code0)] if code0 else []
-        tried = set()
-        for code in cands:
-            if code in tried:
-                continue
-            tried.add(code)
-            _fresh(dl)
-            try:
-                run(["gplaydl", "download", app["package"], "-v", code, "-a", "arm64", "--no-extras", "-o", str(dl)])
-            except (subprocess.CalledProcessError, OSError) as e:
-                errors.append(f"gplaydl {code}: {e}")
-                continue
+        cmd = ["gplaydl", "download", app["package"], "-a", "arm64", "--no-extras", "-o", str(dl)]
+        if code0:
+            cmd += ["-v", str(code0)]
+        _fresh(dl)
+        try:
+            run(cmd)
+        except (subprocess.CalledProcessError, OSError) as e:
+            errors.append(f"gplaydl {code0 or version}: {e}")
+        else:
             parts = sorted(glob.glob(str(dl / "*.apk")))
-            if not parts:
-                continue
-            try:
-                got = badging(max(parts, key=os.path.getsize))[1]   # versionCode
-            except Exception as e:  # aapt2 problem: do not trust it
-                errors.append(f"gplaydl {code}: cannot read version ({e})")
-                continue
-            if got != int(code):
-                errors.append(f"gplaydl {code}: downloaded versionCode {got}, wanted {code}")
-                continue
-            bundle = dl / f"{app['id']}-gplay.apks"
-            with zipfile.ZipFile(bundle, "w") as z:
-                for p in parts:
-                    z.write(p, os.path.basename(p))
-            for p in parts:
-                os.remove(p)
-            return str(bundle), "googleplay"
+            if parts:
+                try:
+                    _, got_code, got_name = badging(max(parts, key=os.path.getsize))
+                except Exception as e:  # aapt2 problem: do not trust it
+                    errors.append(f"gplaydl {code0 or version}: cannot read version ({e})")
+                else:
+                    ok = (got_code == int(code0)) if code0 else (app.get("any_version") or got_name == version)
+                    if not ok:
+                        errors.append(f"gplaydl: downloaded {got_name} ({got_code}), wanted {version}" + (f" ({code0})" if code0 else ""))
+                    else:
+                        bundle = dl / f"{app['id']}-gplay.apks"
+                        with zipfile.ZipFile(bundle, "w") as z:
+                            for p in parts:
+                                z.write(p, os.path.basename(p))
+                        for p in parts:
+                            os.remove(p)
+                        return str(bundle), "googleplay"
 
     # 2) APKMirror, independent clients, normal requests, each retried (it fails at random)
     src = app["apkmirror"]
