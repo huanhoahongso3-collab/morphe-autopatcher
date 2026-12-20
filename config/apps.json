@@ -172,7 +172,7 @@
       "id": "locket",
       "name": "Locket",
       "package": "com.locket.Locket",
-      "bundle_repo": "k4z3x0r/kazexor-patches",
+      "bundle_repo": "toidicakhia/morphe-app-patches",
       "bundle_asset": "patches-*.mpp",
       "apkmirror": {
         "org": "locket-labs-inc",
