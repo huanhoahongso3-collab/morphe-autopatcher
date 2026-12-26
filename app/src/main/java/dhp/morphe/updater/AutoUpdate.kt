@@ -24,7 +24,8 @@ object AutoUpdate {
                         Notifier.progress(ctx, "$step${it.name}", tr("Downloading $pct%", "Đang tải $pct%"), pct)
                     }
                 }
-            }.getOrNull() ?: run {
+            }.getOrNull()
+            if (file == null) {
                 Notifier.finish(ctx, it.name, tr("Download failed", "Tải thất bại"), itemKey = it.id)
                 continue
             }
