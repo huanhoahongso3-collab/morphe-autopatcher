@@ -11,24 +11,33 @@ object AutoUpdate {
         val mode = Settings.mode(ctx)
         if (!Privileged.usable(mode)) return -1
         val items = Repository.check(ctx).filter { it.status == Status.UPDATE }   // CONFLICT items are never touched
+        val sorted = items.sortedBy { i -> if (i.kind == Kind.MANAGER) 1 else 0 }
         var ok = 0
-        for (it in items.sortedBy { i -> if (i.kind == Kind.MANAGER) 1 else 0 }) {
+        for ((idx, it) in sorted.withIndex()) {
+            val step = "(${idx + 1}/${sorted.size}) "
             var lastPct = -1
             val file = runCatching {
                 Repository.download(ctx, it) { p ->
                     val pct = (p * 100).toInt()
-                    if (pct != lastPct) { lastPct = pct; Notifier.progress(ctx, it.name, pct) }
+                    if (pct != lastPct) {
+                        lastPct = pct
+                        Notifier.progress(ctx, "$step${it.name}", tr("Downloading $pct%", "Đang tải $pct%"), pct)
+                    }
                 }
-            }.getOrNull() ?: continue
-            Notifier.progress(ctx, it.name, null)
+            }.getOrNull() ?: run {
+                Notifier.finish(ctx, it.name, tr("Download failed", "Tải thất bại"), itemKey = it.id)
+                continue
+            }
+            Notifier.progress(ctx, "$step${it.name}", tr("Installing…", "Đang cài đặt…"), null)
             val err = Privileged.install(mode, file)
-            if (err == null) file.delete()   // keep a failed download cached for a manual retry
-            Notifier.finish(ctx, it.name, if (err == null) tr("Updated", "Đã cập nhật") else tr("Install failed", "Cài đặt thất bại"))
+            if (err == null) Repository.deleteCachedApk(ctx, it)   // keep a failed download cached for a manual retry
+            Notifier.finish(ctx, it.name, if (err == null) tr("Updated", "Đã cập nhật") else tr("Install failed: $err", "Cài đặt thất bại: $err"), itemKey = it.id)
             if (err == null) {
                 ok++
                 (it.availablePatches ?: it.availableApp).let { v -> Repository.savePatches(ctx, it.id, v) }
             }
         }
+        Notifier.cancelProgress(ctx)
         return ok
     }
 

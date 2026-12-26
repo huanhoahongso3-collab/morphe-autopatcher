@@ -47,4 +47,6 @@ data class Item(
     val progress: Float? = null,     // null = idle, 0..1 downloading, -1 = installing
     val error: String? = null,
     val patchesRepo: String = "",    // GitHub "owner/repo" of the patch bundle used for this app
+    val availableVersionCode: Long = 0,
+    val downloaded: Boolean = false,
 )

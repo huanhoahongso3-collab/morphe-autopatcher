@@ -1,23 +1,32 @@
 package dhp.morphe.updater
 
+import android.app.Activity
 import android.app.Application
-import android.content.Intent
-import android.net.Uri
+import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.resume
 
 data class UiState(
     val loading: Boolean = true,
     val items: List<Item> = emptyList(),
     val error: String? = null,
-    val conflict: Item? = null,   // original app with another signature installed -> ask to uninstall it first
-    val uninstallRequest: Item? = null,   // UI should open the system uninstall dialog for this item's package
+    val conflict: Item? = null,                  // original app with another signature installed -> ask to uninstall it first
+    val uninstallRequest: Item? = null,          // UI should open the system uninstall dialog for this item's package
+    val installRequest: Pair<Item, File>? = null,// UI should launch traditional PackageInstaller for this verified APK
+    val installingNotice: String? = null,        // persistent banner warning user not to exit screen during install
     val mode: InstallMode = InstallMode.NORMAL,
     val autoUpdate: Boolean = false,
     val autoUpdateOnStart: Boolean = false,
@@ -36,7 +45,17 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
     val state = _state.asStateFlow()
     private val ctx get() = getApplication<Application>()
     private var startupDone = false
-    private val lastErrors = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val lastErrors = ConcurrentHashMap<String, String>()
+    private val activeProgress = ConcurrentHashMap<String, Float>()
+    private val preInstallUpdateTime = ConcurrentHashMap<String, Long>()
+    private val queueLock = Any()
+    private val pendingInstallQueue = ArrayDeque<Pair<Item, File>>()
+    private val installMutex = Mutex()
+    private var activeInstallDeferred: CompletableDeferred<Boolean>? = null
+    @Volatile private var activeInstallTarget: Pair<Item, File>? = null
+    @Volatile private var pendingReplace: Item? = null
+    @Volatile private var drainingQueue = false
+    @Volatile private var batchRunning = false
 
     init {
         runCatching {
@@ -55,7 +74,6 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching { Privileged.status(checkRoot || _state.value.mode == InstallMode.ROOT && !known, known) }
                     .getOrDefault(PrivStatus())
             }
-            // identical status -> no state change -> no recomposition while the settings sheet animates
             if (s != _state.value.priv) _state.update { it.copy(priv = s) }
         }
     }
@@ -65,8 +83,7 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             runCatching { Repository.check(ctx) }
                 .onSuccess { items ->
-                    // keep the last install error visible instead of wiping it on refresh
-                    val shown = items.map { i -> lastErrors[i.id]?.let { e -> i.copy(error = e) } ?: i }
+                    val shown = mergeUiState(items)
                     _state.update { it.copy(loading = false, items = shown) }
                     if (!startupDone) {
                         startupDone = true
@@ -75,6 +92,20 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 .onFailure { e -> _state.update { it.copy(loading = false, error = e.message ?: "check failed") } }
         }
+    }
+
+    private fun mergeUiState(items: List<Item>): List<Item> = items.map { i ->
+        i.copy(
+            progress = activeProgress[i.id],
+            error = lastErrors[i.id],
+        )
+    }
+
+    /** Called by MainActivity on ON_RESUME. */
+    fun onAppResumed() {
+        AppState.foreground = true
+        refresh()
+        drainPendingInstalls()
     }
 
     /** Silent install of everything pending (apps, then the manager). Needs Shizuku/Root. */
@@ -89,7 +120,9 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
                     else -> tr("Auto-installed $n update(s).", "Đã tự cài $n bản cập nhật.")
                 })
             }
-            runCatching { Repository.check(ctx) }.onSuccess { items -> _state.update { it.copy(items = items) } }
+            runCatching { Repository.check(ctx) }.onSuccess { items ->
+                _state.update { it.copy(items = mergeUiState(items)) }
+            }
             _state.update { it.copy(loading = false) }
         }
     }
@@ -113,64 +146,317 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(autoUpdateOnStart = v) }
     }
 
-    // ---- install ----
+    // ---- progress & state helpers ----
+    private fun setProgress(id: String, p: Float?) {
+        if (p == null) activeProgress.remove(id) else activeProgress[id] = p
+        patch(id) { it.copy(progress = p) }
+    }
+
     private fun patch(id: String, f: (Item) -> Item) =
         _state.update { s -> s.copy(items = s.items.map { if (it.id == id) f(it) else it }) }
 
+    private fun enqueuePendingInstall(item: Item, file: File) {
+        synchronized(queueLock) {
+            if (pendingInstallQueue.none { it.first.id == item.id }) {
+                pendingInstallQueue.addLast(item to file)
+            }
+        }
+    }
+
+    private fun dequeuePendingInstall(): Pair<Item, File>? =
+        synchronized(queueLock) { pendingInstallQueue.removeFirstOrNull() }
+
+    private fun hasPendingInstalls(): Boolean =
+        synchronized(queueLock) { pendingInstallQueue.isNotEmpty() }
+
+    private fun snapshotPendingNames(): List<String> =
+        synchronized(queueLock) { pendingInstallQueue.map { it.first.name } }
+
+    // ---- single update / install ----
     fun update(item: Item) {
-        // The original app (other signature) is installed: never try to install over it, explain first.
-        if (item.status == Status.CONFLICT) { _state.update { it.copy(conflict = item) }; return }
-        // Runs in the process-wide scope + a foreground service: keeps going with the screen closed, shows a notification.
+        if (item.status == Status.CONFLICT) {
+            _state.update { it.copy(conflict = item) }
+            return
+        }
+        if (activeProgress.containsKey(item.id)) return
+        if (batchRunning) {
+            _state.update {
+                it.copy(note = tr("An update batch is already running.", "Đang cập nhật hàng loạt, vui lòng đợi."))
+            }
+            return
+        }
+
         UpdateService.begin(ctx)
-        var ended = false
-        fun end() { if (!ended) { ended = true; UpdateService.end(ctx) } }
         UpdateEngine.scope.launch {
-            lastErrors.remove(item.id)
-            patch(item.id) { it.copy(progress = 0f, error = null) }
-            var lastPct = -1
-            runCatching {
-                val file = Repository.download(ctx, item) { p ->
-                    patch(item.id) { it.copy(progress = p) }
-                    val pct = (p * 100).toInt()
-                    if (pct != lastPct) { lastPct = pct; Notifier.progress(ctx, item.name, pct) }
-                }
-                // Nothing can confirm an install while the app is in the background (normal mode): keep the downloaded
-                // file in the cache and let the user finish with one tap when they come back.
-                val mode0 = Settings.mode(ctx)
-                val silent = mode0 != InstallMode.NORMAL && Privileged.usable(mode0)
-                if (!silent && !AppState.foreground) {
-                    end()
-                    Notifier.finish(ctx, item.name, tr("Downloaded - open the app and tap Install", "Đã tải xong - mở ứng dụng và chạm Cài đặt"))
-                    patch(item.id) { it.copy(progress = null) }
-                    return@runCatching
-                }
-                patch(item.id) { it.copy(progress = -1f) }
-                Notifier.progress(ctx, item.name, null)
-                Installer.install(ctx, item.id, file) { ok, msg, status ->
-                    end()
-                    if (ok) {
-                        Notifier.finish(ctx, item.name, tr("Updated", "Đã cập nhật"))
-                        (item.availablePatches ?: item.availableApp).let { Repository.savePatches(ctx, item.id, it) }
-                        refresh()
-                    } else {
-                        Notifier.finish(ctx, item.name, msg ?: tr("Install failed", "Cài đặt thất bại"))
-                        // Same package already installed but signed with another key (e.g. the stock app).
-                        val m = (msg ?: "").lowercase()
-                        val conflict = item.installedApp != null && item.kind != Kind.MANAGER &&
-                            (status == android.content.pm.PackageInstaller.STATUS_FAILURE_CONFLICT ||
-                                status == android.content.pm.PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ||
-                                "signature" in m || "certificate" in m || "incompatible" in m)
-                        val text = (msg ?: tr("Install failed", "Cài đặt thất bại")) + " (code $status)"
-                        if (!conflict) lastErrors[item.id] = text   // survives refreshes until the next attempt
-                        patch(item.id) { it.copy(progress = null, error = if (conflict) null else text) }
-                        if (conflict) _state.update { it.copy(conflict = item) }
+            try {
+                processOne(item, stepLabel = "")
+            } finally {
+                UpdateService.end(ctx)
+            }
+        }
+    }
+
+    /** Downloads all updates and installs them sequentially one by one. */
+    fun updateAll() {
+        if (batchRunning) return
+        val targets = _state.value.items
+            .filter { it.status == Status.UPDATE && it.kind != Kind.MANAGER && !activeProgress.containsKey(it.id) }
+        if (targets.isEmpty()) return
+
+        batchRunning = true
+        _state.update { it.copy(note = null) }
+        UpdateService.begin(ctx)
+        UpdateEngine.scope.launch {
+            try {
+                var queuedInBg = 0
+                val queuedNames = mutableListOf<String>()
+                for ((idx, item) in targets.withIndex()) {
+                    val step = "(${idx + 1}/${targets.size}) "
+                    val queued = processOne(item, stepLabel = step)
+                    if (queued) {
+                        queuedInBg++
+                        queuedNames += item.name
                     }
                 }
-            }.onFailure { e ->
-                end()
-                lastErrors[item.id] = e.message ?: tr("Download failed", "Tải thất bại")
-                Notifier.finish(ctx, item.name, e.message ?: tr("Download failed", "Tải thất bại"))
-                patch(item.id) { it.copy(progress = null, error = e.message) }
+                if (queuedInBg > 0 && !AppState.foreground) {
+                    Notifier.readyToInstall(ctx, queuedInBg, queuedNames)
+                }
+            } finally {
+                batchRunning = false
+                UpdateService.end(ctx)
+            }
+        }
+    }
+
+    /**
+     * Downloads (or reuses cached verified APK) and installs [item].
+     * Returns true if the APK was queued for foreground install because the app was in the background.
+     */
+    private suspend fun processOne(item: Item, stepLabel: String): Boolean {
+        lastErrors.remove(item.id)
+        patch(item.id) { it.copy(error = null) }
+        setProgress(item.id, 0f)
+        var lastPct = -1
+
+        val file = runCatching {
+            Repository.download(ctx, item) { p ->
+                setProgress(item.id, p)
+                val pct = (p * 100).toInt()
+                if (pct != lastPct) {
+                    lastPct = pct
+                    Notifier.progress(
+                        ctx,
+                        "$stepLabel${item.name}",
+                        tr("Downloading $pct%", "Đang tải $pct%"),
+                        pct,
+                    )
+                }
+            }
+        }.getOrElse { e ->
+            val msg = e.message ?: tr("Download failed", "Tải thất bại")
+            lastErrors[item.id] = msg
+            Notifier.finish(ctx, item.name, msg, itemKey = item.id)
+            setProgress(item.id, null)
+            patch(item.id) { it.copy(error = msg, downloaded = false) }
+            return false
+        }
+
+        // Verified APK is safely cached on disk now.
+        patch(item.id) { it.copy(downloaded = true) }
+
+        val mode0 = Settings.mode(ctx)
+        val silent = mode0 != InstallMode.NORMAL && withContext(Dispatchers.IO) { Privileged.usable(mode0) }
+
+        if (silent) {
+            setProgress(item.id, -1f)
+            Notifier.progress(ctx, "$stepLabel${item.name}", tr("Installing…", "Đang cài đặt…"), null)
+            val (ok, msg, status) = installPrivilegedSuspend(mode0, file)
+            handlePrivilegedResult(item, ok, msg, status)
+            return false
+        }
+
+        // Normal mode: use traditional PackageInstaller dialog in the foreground.
+        if (!AppState.foreground) {
+            setProgress(item.id, null)
+            enqueuePendingInstall(item, file)
+            if (!batchRunning) {
+                Notifier.readyToInstall(ctx, 1, listOf(item.name))
+            } else {
+                Notifier.finish(
+                    ctx,
+                    item.name,
+                    tr("Downloaded — open the app to install", "Đã tải xong — mở ứng dụng để cài đặt"),
+                    itemKey = item.id,
+                )
+            }
+            return true
+        }
+
+        // Foreground traditional install: serialize so dialogs never overlap.
+        installMutex.lock()
+        try {
+            if (!AppState.foreground) {
+                setProgress(item.id, null)
+                enqueuePendingInstall(item, file)
+                Notifier.readyToInstall(ctx, 1, listOf(item.name))
+                return true
+            }
+            requestForegroundInstall(item, file, stepLabel)
+        } finally {
+            installMutex.unlock()
+        }
+        return false
+    }
+
+    private suspend fun installPrivilegedSuspend(mode: InstallMode, file: File): Triple<Boolean, String?, Int> =
+        suspendCancellableCoroutine { cont ->
+            Installer.installPrivileged(mode, file) { ok, msg, status ->
+                if (cont.isActive) cont.resume(Triple(ok, msg, status))
+            }
+        }
+
+    private fun handlePrivilegedResult(item: Item, ok: Boolean, msg: String?, status: Int) {
+        if (ok) {
+            Repository.deleteCachedApk(ctx, item)
+            Notifier.finish(ctx, item.name, tr("Updated", "Đã cập nhật"), itemKey = item.id)
+            (item.availablePatches ?: item.availableApp).let { Repository.savePatches(ctx, item.id, it) }
+            setProgress(item.id, null)
+            patch(item.id) { it.copy(downloaded = false, error = null) }
+            refresh()
+        } else {
+            val m = (msg ?: "").lowercase()
+            val conflict = item.installedApp != null && item.kind != Kind.MANAGER &&
+                (status == PackageInstaller.STATUS_FAILURE_CONFLICT ||
+                    status == PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ||
+                    "signature" in m || "certificate" in m || "incompatible" in m)
+            val errText = msg ?: tr("Install failed", "Cài đặt thất bại")
+            Notifier.finish(ctx, item.name, errText, itemKey = item.id)
+            val text = "$errText (code $status)"
+            if (!conflict) lastErrors[item.id] = text
+            setProgress(item.id, null)
+            patch(item.id) { it.copy(error = if (conflict) null else text, downloaded = true) }
+            if (conflict) _state.update { it.copy(conflict = item) }
+        }
+    }
+
+    private suspend fun requestForegroundInstall(item: Item, file: File, stepLabel: String) {
+        // Re-verify APK right before launching installer so we never launch a corrupt file.
+        val valid = withContext(Dispatchers.IO) { Repository.isValidApk(ctx, file, item) }
+        if (!valid) {
+            Repository.deleteCachedApk(ctx, item)
+            val msg = tr("APK is corrupted — please download again", "Tệp APK bị lỗi — vui lòng tải lại")
+            lastErrors[item.id] = msg
+            Notifier.finish(ctx, item.name, msg, itemKey = item.id)
+            setProgress(item.id, null)
+            patch(item.id) { it.copy(error = msg, downloaded = false) }
+            return
+        }
+
+        preInstallUpdateTime[item.id] = Installer.lastUpdateTime(ctx, item.pkg)
+        setProgress(item.id, -1f)
+        Notifier.progress(
+            ctx,
+            "$stepLabel${item.name}",
+            tr("Installing… Please do not exit screen", "Đang cài đặt… Vui lòng không thoát màn hình"),
+            null,
+        )
+        val deferred = CompletableDeferred<Boolean>()
+        activeInstallDeferred = deferred
+        activeInstallTarget = item to file
+        _state.update {
+            it.copy(
+                installRequest = item to file,
+                installingNotice = tr(
+                    "Installing ${item.name}… Please do not exit this screen until installation finishes.",
+                    "Đang cài đặt ${item.name}… Vui lòng không thoát màn hình cho đến khi cài xong.",
+                ),
+            )
+        }
+        deferred.await()
+    }
+
+    /** Called by MainActivity immediately after launching the system package installer activity. */
+    fun clearInstallRequest() = _state.update { it.copy(installRequest = null) }
+
+    /** Called by MainActivity if "Install unknown apps" permission is not granted yet. */
+    fun onInstallPermissionMissing(item: Item) {
+        val deferred = activeInstallDeferred
+        activeInstallDeferred = null
+        activeInstallTarget = null
+        val msg = tr(
+            "Allow 'Install unknown apps' to install ${item.name}",
+            "Hãy cấp quyền 'Cài đặt ứng dụng không rõ nguồn gốc' để cài ${item.name}",
+        )
+        lastErrors[item.id] = msg
+        setProgress(item.id, null)
+        patch(item.id) { it.copy(error = msg, downloaded = true) }
+        _state.update { it.copy(installRequest = null, installingNotice = null, note = msg) }
+        deferred?.complete(false)
+    }
+
+    /** Called by MainActivity when the traditional system PackageInstaller activity returns. */
+    fun onInstallResult(resultCode: Int) {
+        val target = activeInstallTarget ?: return
+        activeInstallTarget = null
+        val (item, file) = target
+        val deferred = activeInstallDeferred
+        activeInstallDeferred = null
+        val preTime = preInstallUpdateTime.remove(item.id) ?: 0L
+        _state.update { it.copy(installRequest = null, installingNotice = null) }
+
+        UpdateEngine.scope.launch {
+            val installedOk = withContext(Dispatchers.IO) {
+                resultCode == Activity.RESULT_OK || Installer.isInstalledVersion(ctx, item, preTime)
+            }
+            if (installedOk) {
+                Repository.deleteCachedApk(ctx, item)
+                (item.availablePatches ?: item.availableApp).let { Repository.savePatches(ctx, item.id, it) }
+                lastErrors.remove(item.id)
+                Notifier.finish(ctx, item.name, tr("Updated", "Đã cập nhật"), itemKey = item.id)
+                setProgress(item.id, null)
+                patch(item.id) { it.copy(downloaded = false, error = null) }
+                refresh()
+            } else {
+                // Keep verified APK cached so the user does NOT have to redownload!
+                val msg = if (resultCode == Activity.RESULT_CANCELED) {
+                    tr("Install canceled — tap Install now to retry", "Đã hủy cài đặt — chạm Cài ngay để thử lại")
+                } else {
+                    tr("Install failed — tap Install now to retry", "Cài đặt thất bại — chạm Cài ngay để thử lại")
+                }
+                lastErrors[item.id] = msg
+                Notifier.finish(ctx, item.name, msg, itemKey = item.id)
+                setProgress(item.id, null)
+                patch(item.id) { it.copy(error = msg, downloaded = file.exists()) }
+            }
+            deferred?.complete(installedOk)
+        }
+    }
+
+    /** Drains queued background-downloaded APKs one by one when the app comes to the foreground. */
+    private fun drainPendingInstalls() {
+        if (drainingQueue || !hasPendingInstalls()) return
+        drainingQueue = true
+        UpdateService.begin(ctx)
+        UpdateEngine.scope.launch {
+            try {
+                while (AppState.foreground) {
+                    val next = dequeuePendingInstall() ?: break
+                    val (item, file) = next
+                    if (!file.exists()) continue
+                    installMutex.lock()
+                    try {
+                        if (!AppState.foreground) {
+                            enqueuePendingInstall(item, file)
+                            break
+                        }
+                        requestForegroundInstall(item, file, stepLabel = "")
+                    } finally {
+                        installMutex.unlock()
+                    }
+                }
+            } finally {
+                drainingQueue = false
+                UpdateService.end(ctx)
             }
         }
     }
@@ -188,13 +474,10 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
                 else patch(item.id) { it.copy(error = tr("Could not uninstall the original app.", "Không gỡ được ứng dụng gốc.")) }
             }
         } else {
-            // System uninstall dialog (opened by the screen so it can report back); the install follows automatically.
             pendingReplace = item
             _state.update { it.copy(uninstallRequest = item) }
         }
     }
-
-    private var pendingReplace: Item? = null
 
     fun clearUninstallRequest() = _state.update { it.copy(uninstallRequest = null) }
 
@@ -202,11 +485,12 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
     fun afterUninstall() {
         val item = pendingReplace ?: return
         pendingReplace = null
-        val gone = try { ctx.packageManager.getPackageInfo(item.pkg, 0); false } catch (_: android.content.pm.PackageManager.NameNotFoundException) { true }
+        val gone = try {
+            ctx.packageManager.getPackageInfo(item.pkg, 0)
+            false
+        } catch (_: PackageManager.NameNotFoundException) {
+            true
+        }
         if (gone) update(item.copy(status = Status.NOT_INSTALLED, installedApp = null)) else refresh()
     }
-
-    fun updateAll() = _state.value.items
-        .filter { it.status == Status.UPDATE && it.kind != Kind.MANAGER && it.progress == null }
-        .forEach(::update)
 }

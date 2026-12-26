@@ -8,7 +8,9 @@ import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 
 object Repository {
     /** MicroG-RE package + source; adjust here if upstream changes. */
@@ -16,7 +18,10 @@ object Repository {
     const val MICROG_PKG = "app.revanced.android.gms"
 
     private val json = Json { ignoreUnknownKeys = true }
-    private val http = OkHttpClient()
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .build()
 
     private fun get(url: String): String {
         val b = Request.Builder().url(url).header("User-Agent", UA)
@@ -69,12 +74,14 @@ object Repository {
 
     private fun installed(ctx: Context, pkg: String): Pair<String, Long>? = try {
         val i = ctx.packageManager.getPackageInfo(pkg, 0)
-        (i.versionName ?: "?") to i.longVersionCode
+        @Suppress("DEPRECATION")
+        val code = if (android.os.Build.VERSION.SDK_INT >= 28) i.longVersionCode else i.versionCode.toLong()
+        (i.versionName ?: "?") to code
     } catch (_: PackageManager.NameNotFoundException) { null }
 
     /** SHA-256 hashes of the signing certificates of [pkg], or null when it is not installed. */
     @Suppress("DEPRECATION")
-    private fun certs(ctx: Context, pkg: String): Set<String>? = try {
+    fun certs(ctx: Context, pkg: String): Set<String>? = try {
         val sigs = if (android.os.Build.VERSION.SDK_INT >= 28) {
             val i = ctx.packageManager.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
             i.signingInfo?.apkContentsSigners
@@ -86,6 +93,62 @@ object Repository {
     fun savedPatches(ctx: Context, id: String): String? = prefs(ctx).getString(id, null)
     fun savePatches(ctx: Context, id: String, v: String) = prefs(ctx).edit().putString(id, v).apply()
 
+    // ---- cache & integrity helpers ----
+    fun cacheDir(ctx: Context): File = File(ctx.cacheDir, "updates").apply { mkdirs() }
+
+    private fun safeName(s: String): String = s.replace(Regex("[^A-Za-z0-9._-]"), "_")
+
+    fun apkFile(ctx: Context, item: Item): File =
+        File(cacheDir(ctx), "${safeName(item.id)}-${safeName(item.availableApp)}-${safeName(item.availablePatches ?: "")}.apk")
+
+    fun partFile(ctx: Context, item: Item): File =
+        File(cacheDir(ctx), "${apkFile(ctx, item).name}.part")
+
+    private fun sha256(f: File): String {
+        val m = MessageDigest.getInstance("SHA-256")
+        f.inputStream().use { i ->
+            val b = ByteArray(64 * 1024)
+            while (true) {
+                val n = i.read(b)
+                if (n < 0) break
+                m.update(b, 0, n)
+            }
+        }
+        return m.digest().joinToString("") { b -> "%02x".format(b) }
+    }
+
+    /** Verifies file existence, checksum (or size), and that Android can parse the APK archive for the expected package. */
+    fun isValidApk(ctx: Context, file: File, item: Item): Boolean {
+        if (!file.exists() || file.length() <= 0L) return false
+        if (item.sha256 != null) {
+            val got = runCatching { sha256(file) }.getOrNull() ?: return false
+            if (!got.equals(item.sha256, ignoreCase = true)) return false
+        } else if (item.size > 0 && file.length() != item.size) {
+            return false
+        }
+        val pkgInfo = runCatching {
+            ctx.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
+        }.getOrNull() ?: return false
+        if (item.pkg.isNotEmpty() && pkgInfo.packageName != item.pkg) return false
+        return true
+    }
+
+    /** Returns the cached verified APK for [item] if present and valid; deletes corrupt copies and returns null. */
+    fun cachedApk(ctx: Context, item: Item): File? {
+        val f = apkFile(ctx, item)
+        if (!f.exists()) return null
+        return if (isValidApk(ctx, f, item)) f else {
+            f.delete()
+            null
+        }
+    }
+
+    /** Deletes both the finished APK and any partial download for [item] (call only after confirmed install success). */
+    fun deleteCachedApk(ctx: Context, item: Item) {
+        runCatching { apkFile(ctx, item).delete() }
+        runCatching { partFile(ctx, item).delete() }
+    }
+
     // ---- check ----
     suspend fun check(ctx: Context): List<Item> = withContext(Dispatchers.IO) {
         val items = mutableListOf<Item>()
@@ -96,12 +159,14 @@ object Repository {
         // 1) the manager itself
         doc.manager?.let { m ->
             val self = BuildConfig.VERSION_CODE.toLong()
-            items += Item(
+            val it = Item(
                 "manager", "App Updater", Kind.MANAGER, ctx.packageName,
                 if (m.versionCode > self) Status.UPDATE else Status.UP_TO_DATE,
                 BuildConfig.VERSION_NAME, m.versionName, null, null,
                 url(m.asset), m.sha256, m.size,
+                availableVersionCode = m.versionCode,
             )
+            items += it.copy(downloaded = cachedApk(ctx, it) != null)
         }
 
         // 2) MicroG-RE straight from its own GitHub releases
@@ -111,7 +176,7 @@ object Repository {
                 ?: mg.assets.first { it.name.endsWith(".apk") && !it.name.contains("arm") }
             val inst = installed(ctx, MICROG_PKG)
             val saved = savedPatches(ctx, "microg")
-            items += Item(
+            val it = Item(
                 "microg", "MicroG-RE", Kind.MICROG, MICROG_PKG,
                 when {
                     inst == null -> Status.NOT_INSTALLED
@@ -120,6 +185,7 @@ object Repository {
                 },
                 inst?.first, mg.tag_name, null, null, asset.browser_download_url, null, asset.size,
             )
+            items += it.copy(downloaded = cachedApk(ctx, it) != null)
         }
 
         // 3) patched apps (all signed with our key; an installed app with another signature is the original)
@@ -130,7 +196,7 @@ object Repository {
             val savedP = savedPatches(ctx, a.id)
             val appNewer = inst != null && (if (a.appVersionCode > 0) a.appVersionCode > inst.second else newer(a.appVersion, inst.first))
             val patchNewer = inst != null && (savedP == null || newer(a.patchesVersion, savedP))
-            items += Item(
+            val it = Item(
                 a.id, a.name, Kind.APP, a.`package`,
                 when {
                     inst == null -> Status.NOT_INSTALLED
@@ -140,42 +206,90 @@ object Repository {
                 },
                 inst?.first, a.appVersion, savedP, a.patchesVersion, url(a.asset), a.sha256, a.size,
                 patchesRepo = a.patchesRepo,
+                availableVersionCode = a.appVersionCode,
             )
+            items += it.copy(downloaded = cachedApk(ctx, it) != null)
         }
         items
     }
 
-    // ---- download ----
+    // ---- download (resumable + verified + persistent cache) ----
     suspend fun download(ctx: Context, item: Item, onProgress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
-        // Downloads are kept per version in the cache: a finished-but-not-installed download is reused on the next tap.
-        val dir = File(ctx.cacheDir, "updates").apply { mkdirs() }
-        val out = File(dir, "${item.id}-${item.availableApp}-${item.availablePatches ?: ""}.apk")
-        fun sha(f: File): String {
-            val m = MessageDigest.getInstance("SHA-256")
-            f.inputStream().use { i -> val b = ByteArray(64 * 1024); while (true) { val n = i.read(b); if (n < 0) break; m.update(b, 0, n) } }
-            return m.digest().joinToString("") { b -> "%02x".format(b) }
+        // Reuse verified cached APK without redownloading.
+        cachedApk(ctx, item)?.let {
+            onProgress(1f)
+            return@withContext it
         }
-        if (out.exists() && item.sha256 != null && sha(out).equals(item.sha256, true)) { onProgress(1f); return@withContext out }
-        dir.listFiles()?.filter { it.name.startsWith("${item.id}-") }?.forEach { it.delete() }   // drop older versions
-        val md = MessageDigest.getInstance("SHA-256")
-        http.newCall(Request.Builder().url(item.url).build()).execute().use { r ->
+
+        val dir = cacheDir(ctx)
+        val out = apkFile(ctx, item)
+        val part = partFile(ctx, item)
+        val prefix = "${safeName(item.id)}-"
+        // Drop older versions for this app id, keeping only the current target apk/part.
+        dir.listFiles()?.filter {
+            it.name.startsWith(prefix) && it.name != out.name && it.name != part.name
+        }?.forEach { it.delete() }
+
+        downloadToPart(item, part, allowRetry416 = true, onProgress = onProgress)
+
+        if (!isValidApk(ctx, part, item)) {
+            part.delete()
+            error(tr("Downloaded APK is corrupted", "Tệp APK tải về bị lỗi"))
+        }
+
+        if (out.exists()) out.delete()
+        if (!part.renameTo(out)) {
+            part.copyTo(out, overwrite = true)
+            part.delete()
+        }
+        onProgress(1f)
+        out
+    }
+
+    private fun downloadToPart(item: Item, part: File, allowRetry416: Boolean, onProgress: (Float) -> Unit) {
+        val existing = if (part.exists() && part.length() > 0L) part.length() else 0L
+        val reqBuilder = Request.Builder().url(item.url).header("User-Agent", UA)
+        if (existing > 0L) {
+            reqBuilder.header("Range", "bytes=$existing-")
+        }
+        http.newCall(reqBuilder.build()).execute().use { r ->
+            if (r.code == 416) {
+                if (allowRetry416) {
+                    part.delete()
+                    downloadToPart(item, part, allowRetry416 = false, onProgress = onProgress)
+                    return
+                }
+                error("HTTP 416")
+            }
             check(r.isSuccessful) { "HTTP ${r.code}" }
-            val total = r.body!!.contentLength().takeIf { it > 0 } ?: item.size
-            r.body!!.byteStream().use { input ->
-                out.outputStream().use { o ->
-                    val buf = ByteArray(64 * 1024); var done = 0L
+            val body = r.body ?: error("Empty response body")
+            val append = r.code == 206 && existing > 0L
+            val startBytes = if (append) existing else 0L
+            val remLen = body.contentLength()
+            val total = when {
+                append && remLen > 0L -> startBytes + remLen
+                remLen > 0L -> remLen
+                else -> item.size
+            }
+            if (total > 0L && startBytes > 0L) {
+                onProgress((startBytes.toFloat() / total).coerceIn(0f, 1f))
+            }
+            body.byteStream().use { input ->
+                FileOutputStream(part, append).use { output ->
+                    val buf = ByteArray(64 * 1024)
+                    var done = startBytes
                     while (true) {
-                        val n = input.read(buf); if (n < 0) break
-                        o.write(buf, 0, n); md.update(buf, 0, n); done += n
-                        if (total > 0) onProgress(done.toFloat() / total)
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        output.write(buf, 0, n)
+                        done += n
+                        if (total > 0L) {
+                            onProgress((done.toFloat() / total).coerceIn(0f, 1f))
+                        }
                     }
+                    output.flush()
                 }
             }
         }
-        item.sha256?.let {
-            val got = md.digest().joinToString("") { b -> "%02x".format(b) }
-            check(got.equals(it, true)) { "checksum mismatch" }
-        }
-        out
     }
 }

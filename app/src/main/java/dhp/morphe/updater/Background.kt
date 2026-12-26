@@ -20,17 +20,30 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** Notifications for update progress/results. All calls are safe without the notification permission. */
 object Notifier {
-    private const val CHANNEL = "updates"
+    private const val CHANNEL_PROGRESS = "updates_progress"
+    private const val CHANNEL_RESULT = "updates_result"
     const val PROGRESS_ID = 42
-    private const val RESULT_ID = 43
-    private const val ACTION_ID = 44
+    private const val SUMMARY_ID = 45
+    private const val ITEM_RESULT_BASE = 1000
 
     private fun nm(ctx: Context) = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-    private fun ensureChannel(ctx: Context) {
+    private fun ensureChannels(ctx: Context) {
         if (Build.VERSION.SDK_INT >= 26) {
-            nm(ctx).createNotificationChannel(
-                NotificationChannel(CHANNEL, tr("Updates", "Cập nhật"), NotificationManager.IMPORTANCE_LOW),
+            val manager = nm(ctx)
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_PROGRESS,
+                    tr("Update progress", "Tiến trình cập nhật"),
+                    NotificationManager.IMPORTANCE_LOW,
+                ),
+            )
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_RESULT,
+                    tr("Update results", "Kết quả cập nhật"),
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                ),
             )
         }
     }
@@ -40,16 +53,18 @@ object Notifier {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    /** [pct] null = indeterminate (installing). */
+    private fun itemNotifId(key: String): Int = ITEM_RESULT_BASE + (key.hashCode() and 0x7FFF)
+
+    /** [pct] null = indeterminate (installing/preparing). */
     fun build(ctx: Context, title: String, text: String, pct: Int?): Notification {
-        ensureChannel(ctx)
-        return NotificationCompat.Builder(ctx, CHANNEL)
+        ensureChannels(ctx)
+        return NotificationCompat.Builder(ctx, CHANNEL_PROGRESS)
             .setSmallIcon(R.drawable.ic_stat_update)
             .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setProgress(100, pct ?: 0, pct == null)
+            .setProgress(100, (pct ?: 0).coerceIn(0, 100), pct == null)
             .setContentIntent(openApp(ctx))
             .build()
     }
@@ -66,36 +81,64 @@ object Notifier {
         notifyOk(ctx, PROGRESS_ID, build(ctx, name, text, pct))
     }
 
-    fun finish(ctx: Context, title: String, text: String) {
-        ensureChannel(ctx)
-        nm(ctx).cancel(PROGRESS_ID)
+    fun progress(ctx: Context, title: String, text: String, pct: Int?) {
+        notifyOk(ctx, PROGRESS_ID, build(ctx, title, text, pct))
+    }
+
+    fun cancelProgress(ctx: Context) {
+        runCatching { nm(ctx).cancel(PROGRESS_ID) }
+    }
+
+    fun finish(ctx: Context, title: String, text: String, itemKey: String = title) {
+        ensureChannels(ctx)
         notifyOk(
-            ctx, RESULT_ID,
-            NotificationCompat.Builder(ctx, CHANNEL).setSmallIcon(R.drawable.ic_stat_update)
-                .setContentTitle(title).setContentText(text).setAutoCancel(true)
-                .setContentIntent(openApp(ctx)).build(),
+            ctx, itemNotifId(itemKey),
+            NotificationCompat.Builder(ctx, CHANNEL_RESULT)
+                .setSmallIcon(R.drawable.ic_stat_update)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setAutoCancel(true)
+                .setContentIntent(openApp(ctx))
+                .build(),
         )
     }
 
-    /** Android blocked opening the install confirmation from the background: let the user tap to continue. */
-    fun confirmInstall(ctx: Context, name: String, intent: Intent) {
-        ensureChannel(ctx)
-        val pi = PendingIntent.getActivity(ctx, name.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    fun readyToInstall(ctx: Context, count: Int, names: List<String>) {
+        ensureChannels(ctx)
+        val title = if (count == 1) {
+            tr("${names.firstOrNull() ?: "Update"} ready to install", "${names.firstOrNull() ?: "Bản cập nhật"} đã sẵn sàng cài đặt")
+        } else {
+            tr("$count updates ready to install", "$count bản cập nhật đã sẵn sàng cài đặt")
+        }
+        val body = if (names.isNotEmpty()) {
+            tr(
+                "Downloaded: ${names.joinToString(", ")}. Open the app to install.",
+                "Đã tải: ${names.joinToString(", ")}. Mở ứng dụng để cài đặt.",
+            )
+        } else {
+            tr("Open the app to install.", "Mở ứng dụng để cài đặt.")
+        }
         notifyOk(
-            ctx, ACTION_ID,
-            NotificationCompat.Builder(ctx, CHANNEL).setSmallIcon(R.drawable.ic_stat_update)
-                .setContentTitle(name).setContentText(tr("Tap to confirm the install", "Chạm để xác nhận cài đặt"))
-                .setAutoCancel(true).setContentIntent(pi).build(),
+            ctx, SUMMARY_ID,
+            NotificationCompat.Builder(ctx, CHANNEL_RESULT)
+                .setSmallIcon(R.drawable.ic_stat_update)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setAutoCancel(true)
+                .setContentIntent(openApp(ctx))
+                .build(),
         )
     }
 }
 
-/** True while the UI is visible (installs need it unless Shizuku/Root is used). */
+/** True while the UI is visible (traditional package installer dialog needs it unless Shizuku/Root is used). */
 object AppState {
     @Volatile var foreground = false
 }
 
-/** Process-wide scope so downloads/installs keep running after the screen is closed. */
+/** Process-wide scope so downloads keep running after the screen is closed. */
 object UpdateEngine {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 }
@@ -125,6 +168,7 @@ class UpdateService : Service() {
             if (active.decrementAndGet() <= 0) {
                 active.set(0)
                 ctx.stopService(Intent(ctx, UpdateService::class.java))
+                Notifier.cancelProgress(ctx)
             }
         }
     }

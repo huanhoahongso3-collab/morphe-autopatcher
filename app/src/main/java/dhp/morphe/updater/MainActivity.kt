@@ -2,27 +2,31 @@
 
 package dhp.morphe.updater
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.rotate
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -70,24 +74,77 @@ fun UpdaterScreen(vm: UpdaterViewModel = viewModel()) {
         }
     }
     // Android 13+: ask once so the update progress notification can be shown.
-    val notifLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    val notifLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
     ) { }
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
         ) notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
     }
+
+    // Traditional system PackageInstaller launcher (attached to Activity -> stays persistent on screen, returns result).
+    val installLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { res ->
+        vm.onInstallResult(res.resultCode)
+    }
+    LaunchedEffect(st.installRequest) {
+        val (item, file) = st.installRequest ?: return@LaunchedEffect
+        vm.clearInstallRequest()
+        if (!ctx.packageManager.canRequestPackageInstalls()) {
+            vm.onInstallPermissionMissing(item)
+            ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")))
+            return@LaunchedEffect
+        }
+        Toast.makeText(
+            ctx,
+            tr(
+                "Installing ${item.name}… Please do not exit this screen",
+                "Đang cài đặt ${item.name}… Vui lòng không thoát màn hình",
+            ),
+            Toast.LENGTH_LONG,
+        ).show()
+        runCatching {
+            installLauncher.launch(Installer.buildInstallIntent(ctx, file))
+        }.onFailure {
+            vm.onInstallResult(Activity.RESULT_CANCELED)
+        }
+    }
+
+    // System uninstall dialog launcher (for replacing original app with different signature).
+    val uninstallLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        vm.afterUninstall()
+    }
+    LaunchedEffect(st.uninstallRequest) {
+        val item = st.uninstallRequest ?: return@LaunchedEffect
+        vm.clearUninstallRequest()
+        @Suppress("DEPRECATION")
+        val intent = Intent(Intent.ACTION_DELETE, Uri.parse("package:${item.pkg}")).apply {
+            putExtra(Intent.EXTRA_RETURN_RESULT, true)
+        }
+        runCatching { uninstallLauncher.launch(intent) }.onFailure { vm.afterUninstall() }
+    }
+
     val pending = st.items.count { it.status == Status.UPDATE && it.kind != Kind.MANAGER }
 
-    // Re-check after the user comes back (e.g. from the system uninstall screen).
+    // Keep AppState.foreground accurate and drain queued background downloads on resume.
     val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(owner) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
-            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) vm.refresh()
+            when (e) {
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> vm.onAppResumed()
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> AppState.foreground = false
+                else -> {}
+            }
         }
         owner.lifecycle.addObserver(obs)
-        onDispose { owner.lifecycle.removeObserver(obs) }
+        onDispose {
+            owner.lifecycle.removeObserver(obs)
+            AppState.foreground = false
+        }
     }
 
     var showSettings by remember { mutableStateOf(false) }
@@ -140,35 +197,60 @@ fun UpdaterScreen(vm: UpdaterViewModel = viewModel()) {
             )
         },
     ) { pad ->
-        PullToRefreshBox(
-            isRefreshing = st.loading && st.items.isNotEmpty(),
-            onRefresh = vm::refresh,
-            modifier = Modifier.padding(pad).fillMaxSize(),
-        ) {
-            if (st.loading && st.items.isEmpty()) LoadingIndicator(Modifier.align(Alignment.Center).size(64.dp))
-            LazyColumn(
-                modifier = Modifier.alpha(if (st.loading && st.items.isNotEmpty()) 0.6f else 1f),
-                contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                st.error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
-                st.note?.let { item { Text(it, style = MaterialTheme.typography.bodyMedium) } }
-                items(st.items, key = { it.id }) { ItemCard(it, onAction = { vm.update(it) }, modifier = Modifier.animateItem()) }
-                item {
-                    Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        FilledTonalButton(onClick = {
-                            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/${BuildConfig.GITHUB_REPO}")))
-                        }) {
-                            Icon(painterResource(R.drawable.ic_github), null, Modifier.size(ButtonDefaults.IconSize))
-                            Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                            Text(BuildConfig.GITHUB_REPO)
-                        }
+        Column(Modifier.padding(pad).fillMaxSize()) {
+            st.installingNotice?.let { notice ->
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(Icons.Filled.Warning, contentDescription = null)
                         Text(
-                            tr("Open source on GitHub", "Mã nguồn mở trên GitHub"),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 4.dp),
+                            notice,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f),
                         )
+                        LoadingIndicator(Modifier.size(28.dp))
+                    }
+                }
+            }
+            PullToRefreshBox(
+                isRefreshing = st.loading && st.items.isNotEmpty(),
+                onRefresh = vm::refresh,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            ) {
+                if (st.loading && st.items.isEmpty()) LoadingIndicator(Modifier.align(Alignment.Center).size(64.dp))
+                LazyColumn(
+                    modifier = Modifier.alpha(if (st.loading && st.items.isNotEmpty()) 0.6f else 1f),
+                    contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    st.error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
+                    st.note?.let { item { Text(it, style = MaterialTheme.typography.bodyMedium) } }
+                    items(st.items, key = { it.id }) { ItemCard(it, onAction = { vm.update(it) }, modifier = Modifier.animateItem()) }
+                    item {
+                        Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            FilledTonalButton(onClick = {
+                                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/${BuildConfig.GITHUB_REPO}")))
+                            }) {
+                                Icon(painterResource(R.drawable.ic_github), null, Modifier.size(ButtonDefaults.IconSize))
+                                Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                                Text(BuildConfig.GITHUB_REPO)
+                            }
+                            Text(
+                                tr("Open source on GitHub", "Mã nguồn mở trên GitHub"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -207,10 +289,32 @@ fun ItemCard(item: Item, onAction: () -> Unit, modifier: Modifier = Modifier) {
                 when (val p = item.progress) {
                     null -> if (item.status != Status.UP_TO_DATE) {
                         Button(onClick = onAction) {
-                            Text(when (item.status) { Status.NOT_INSTALLED -> tr("Install", "Cài đặt"); Status.CONFLICT -> tr("Replace original", "Thay bản gốc"); else -> tr("Update", "Cập nhật") })
+                            Text(
+                                when {
+                                    item.status == Status.CONFLICT -> tr("Replace original", "Thay bản gốc")
+                                    item.downloaded -> tr("Install now", "Cài ngay")
+                                    item.status == Status.NOT_INSTALLED -> tr("Install", "Cài đặt")
+                                    else -> tr("Update", "Cập nhật")
+                                },
+                            )
                         }
                     }
                     else -> if (p < 0f) LoadingIndicator(Modifier.size(40.dp))
+                }
+            }
+            if (item.downloaded && item.status != Status.UP_TO_DATE && item.progress == null) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(
+                        Icons.Filled.DownloadDone,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        tr("Downloaded • Ready to install", "Đã tải • Sẵn sàng cài đặt"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
             }
             Text(versionLine(tr("App", "Ứng dụng"), item.installedApp, item.availableApp), style = MaterialTheme.typography.bodyMedium)
