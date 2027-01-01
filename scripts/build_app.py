@@ -173,6 +173,8 @@ def _download_stock(app, version, vcode, work, dl_tools):
         cmd = ["gplaydl", "download", app["package"], "-a", "arm64", "--no-extras", "-o", str(dl)]
         if code0:
             cmd += ["-v", str(code0)]
+        if app.get("locale"):
+            cmd += ["-l", app["locale"]]
         _fresh(dl)
         try:
             run(cmd, timeout=180)
@@ -203,37 +205,54 @@ def _download_stock(app, version, vcode, work, dl_tools):
     # 1b) Google Play via goopdl (anonymous Aurora Store dispenser, no credentials needed)
     if shutil.which("goopdl"):
         cands = [str(code0)] if code0 else ([version] if version else []) + ([""] if app.get("any_version") else [])
+        raw_country = app.get("country")
+        if isinstance(raw_country, list):
+            countries = [c for c in raw_country if c] + [None]
+        elif raw_country:
+            countries = [raw_country, None]
+        else:
+            countries = [None]
         for ver in cands:
-            _fresh(dl)
-            cmd = ["goopdl", "download", app["package"], "--splits", "-a", "arm64", "-o", str(dl)]
-            if ver:
-                cmd += ["-v", ver]
-            try:
-                run(cmd, timeout=180)
-            except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as e:
-                errors.append(f"goopdl {ver or 'latest'}: {e}")
-                continue
-            parts = sorted(glob.glob(str(dl / "**" / "*.apk"), recursive=True))
-            if not parts:
-                continue
-            try:
-                _, got_code, got_name = badging(max(parts, key=os.path.getsize))
-            except Exception as e:
-                errors.append(f"goopdl {ver or 'latest'}: cannot read version ({e})")
-                continue
-            ok = (got_code == int(code0)) if code0 else (app.get("any_version") or got_name == version)
-            if not ok:
-                errors.append(f"goopdl: downloaded {got_name} ({got_code}), wanted {version}" + (f" ({code0})" if code0 else ""))
-                continue
-            if len(parts) == 1:
-                return parts[0], "goopdl"
-            bundle = dl / f"{app['id']}-goopdl.apks"
-            with zipfile.ZipFile(bundle, "w") as z:
+            found_goopdl = None
+            for country in countries:
+                _fresh(dl)
+                cmd = ["goopdl", "download", app["package"], "--splits", "-a", "arm64", "-o", str(dl)]
+                if ver:
+                    cmd += ["-v", ver]
+                if country:
+                    cmd += ["-c", country]
+                if app.get("locale"):
+                    cmd += ["-l", app["locale"]]
+                try:
+                    run(cmd, timeout=180)
+                except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as e:
+                    errors.append(f"goopdl {ver or 'latest'}" + (f" ({country})" if country else "") + f": {e}")
+                    continue
+                parts = sorted(glob.glob(str(dl / "**" / "*.apk"), recursive=True))
+                if not parts:
+                    continue
+                try:
+                    _, got_code, got_name = badging(max(parts, key=os.path.getsize))
+                except Exception as e:
+                    errors.append(f"goopdl {ver or 'latest'}: cannot read version ({e})")
+                    continue
+                ok = (got_code == int(code0)) if code0 else (app.get("any_version") or got_name == version)
+                if not ok:
+                    errors.append(f"goopdl: downloaded {got_name} ({got_code}), wanted {version}" + (f" ({code0})" if code0 else ""))
+                    continue
+                if len(parts) == 1:
+                    found_goopdl = parts[0]
+                    break
+                bundle = dl / f"{app['id']}-goopdl.apks"
+                with zipfile.ZipFile(bundle, "w") as z:
+                    for p in parts:
+                        z.write(p, os.path.basename(p))
                 for p in parts:
-                    z.write(p, os.path.basename(p))
-            for p in parts:
-                os.remove(p)
-            return str(bundle), "goopdl"
+                    os.remove(p)
+                found_goopdl = str(bundle)
+                break
+            if found_goopdl:
+                return found_goopdl, "goopdl"
 
     # 1c) AndroidPot (androidpot.net, direct arm64 XAPK/APK downloads)
     f = attempt("androidpot", [sys.executable, str(Path(__file__).with_name("androidpot.py")), app["package"],

@@ -78,5 +78,5 @@ Base APKs are cached (`actions/cache`) so an unchanged version is not downloaded
 
 * Patched YouTube / Google Photos sign-in needs MicroG-RE (the manager lists it).
 * Adding an app: add an entry to `config/apps.json` (`package`, `bundle_repo`, `bundle_asset`, source slugs;
-  optional `enable`, `min_android`, `any_version`, `allow_apkpure`, `version_codes` for bundles that list no version code).
+  optional `enable`, `min_android`, `any_version`, `allow_apkpure`, `country`, `locale`, `version_codes` for bundles that list no version code).
 * Fixed per-app version codes (`version_codes`) are only needed when the patch bundle does not list one.
