@@ -22,6 +22,7 @@ version rose.
 | Messenger | SysAdminDoc/HushMessenger |
 | Instagram | SysAdminDoc/HushGram |
 | Zalo | k4z3x0r/kazexor-patches |
+| Block Blast! | ImNoammm/Noams-Morphe-Patches |
 | CapCut | codeberg.org/kveld9/kveld-extra-morphe-patches |
 | Locket | toidicakhia/morphe-app-patches |
 | Proton VPN | hxreborn/morphe-patches |
