@@ -134,8 +134,30 @@ def _is_valid_zip(path):
         return False
 
 
+def _format_opt(val):
+    if isinstance(val, bool):
+        return "true" if val else "false"
+    if isinstance(val, list):
+        return "[" + ",".join(str(v) for v in val) + "]"
+    return str(val)
+
+
+def build_patch_selection_args(app):
+    opts_by_patch = app.get("options") or {}
+    args = []
+    for name in app.get("enable", []):
+        args += ["-e", name]
+        for k, v in (opts_by_patch.get(name) or {}).items():
+            args += ["-O", f"{k}={_format_opt(v)}"]
+    for name in app.get("disable", []):
+        args += ["-d", name]
+    return args
+
+
 def download_stock(app, version, vcode, work, dl_tools):
     """Reuse a cached base APK for this exact version, else download (and cache) it."""
+    if not version:
+        return _download_stock(app, version, vcode, work, dl_tools)
     for p in glob.glob(str(STOCK_CACHE / f"{app['id']}-{version}.*")):
         if _is_valid_zip(p):
             print(f"stock cache hit: {p}", flush=True)
@@ -393,16 +415,21 @@ def main():
     try:
         tag = gh_tag(app["bundle_repo"])
         bundle = gh_download(app["bundle_repo"], app["bundle_asset"], work, tag)
-        cands = [(a.version, "")] if a.version else supported_versions(a.cli, bundle, app["package"])[:6]
+        if a.version:
+            cands = [(a.version, "")]
+        elif app.get("latest"):
+            cands = [("", "")]
+        else:
+            cands = supported_versions(a.cli, bundle, app["package"])[:6]
 
         prev = {}
         if os.path.exists(a.prev):
             prev = next((x for x in json.load(open(a.prev)).get("apps", []) if x["id"] == app["id"]), {})
         newest = cands[0][0]
-        if not a.force and prev.get("patchesVersion") == tag and (app.get("any_version") or prev.get("appVersion") == newest):
+        if not app.get("latest") and not a.force and prev.get("patchesVersion") == tag and (app.get("any_version") or prev.get("appVersion") == newest):
             status(status="skipped", reason="no change", patchesVersion=tag, appVersion=newest)
             return
-        if not a.force and prev.get("patchesVersion") == tag and prev.get("appVersion"):
+        if not app.get("latest") and not a.force and prev.get("patchesVersion") == tag and prev.get("appVersion"):
             # same patches: only look at builds newer than what we already ship (never downgrade)
             cands = [c for c in cands if vkey(c[0]) > vkey(prev["appVersion"])] or cands[:1]
 
@@ -449,17 +476,24 @@ def main():
             else:
                 raise SystemExit(str(e))
 
+        if app.get("latest") and not a.force:
+            _, _, sn = badging(stock)
+            if prev.get("patchesVersion") == tag and prev.get("appVersion") == sn:
+                status(status="skipped", reason="no change", patchesVersion=tag, appVersion=sn)
+                return
+
         patched = str(work / "patched.apk")
         # default patch set, plus any patches the app config forces on (e.g. GmsCore support)
-        enable = [x for name in app.get("enable", []) for x in ("-e", name)]
-        pcmd = ["java", "-jar", a.cli, "patch", "-p", bundle, "-o", patched,
+        selection_args = build_patch_selection_args(app)
+        pcmd = ["java", "-jar", a.cli, "patch", "-p", bundle, *selection_args,
+                *(["--exclusive"] if app.get("exclusive") else []),
+                "-o", patched,
                 "--keystore", os.environ["KEYSTORE_PATH"],
                 "--keystore-password", os.environ["KEYSTORE_PASSWORD"],
                 "--keystore-entry-alias", os.environ["KEY_ALIAS"],
                 "--keystore-entry-password", os.environ["KEY_PASSWORD"],
                 "--striplibs", "arm64-v8a,armeabi-v7a" if app.get("allow_32bit") else "arm64-v8a",   # arm64 only (allow_32bit apps keep v7a too)
                 "--continue-on-error",
-                *enable,
                 stock]
         print("+", " ".join(map(str, pcmd)), flush=True)
         proc = subprocess.Popen(pcmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

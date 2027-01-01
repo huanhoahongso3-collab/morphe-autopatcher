@@ -202,6 +202,35 @@
         "org": "proton-vpn",
         "repo": "ch.protonvpn.android"
       }
+    },
+    {
+      "id": "spotify",
+      "name": "Spotify",
+      "package": "com.spotify.music",
+      "bundle_repo": "huanhoahongso3-collab/groupstickerfix-morphe",
+      "bundle_asset": "patches-*.mpp",
+      "apkmirror": {
+        "org": "spotify-ab",
+        "repo": "spotify-music-and-podcasts"
+      },
+      "apkcombo": {
+        "org": "spotify-music-and-podcasts",
+        "repo": "com.spotify.music"
+      },
+      "any_version": true,
+      "latest": true,
+      "exclusive": true,
+      "enable": [
+        "Custom Xposed Module Loader (Pine)"
+      ],
+      "options": {
+        "Custom Xposed Module Loader (Pine)": {
+          "modulePackages": [
+            "io.github.s1ddhants1.spotxero"
+          ],
+          "stealthMode": true
+        }
+      }
     }
   ]
 }
