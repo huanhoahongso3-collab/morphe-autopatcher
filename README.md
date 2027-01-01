@@ -33,10 +33,12 @@ from `main` and shipped in the same release; it updates itself. `config/apps.jso
 ## Where stock APKs come from (tried in order)
 
 1. Google Play via [gplaydl](https://github.com/rehmatworks/gplaydl) with the **exact version code** (needs the
-   `GPLAYDL_API_KEY` secret; the linked account must own the app).
-2. APKMirror clients: `AzimsTech`, `tanishqmanuja`, `DeNcHiK3713` `apkmirror-downloader`, then `scripts/apkm.py` (own client).
+   `GPLAYDL_API_KEY` secret; the linked account must own the app), then [goopdl](https://github.com/Villoh/goopdl)
+   (anonymous Aurora Store dispenser, no account needed).
+2. [androidpot.net](https://androidpot.net) (direct arm64 XAPK/APK downloads via `scripts/androidpot.py`).
+3. APKMirror clients: `AzimsTech`, `tanishqmanuja`, `DeNcHiK3713` `apkmirror-downloader`, then `scripts/apkm.py` (own client).
    APKMirror often blocks GitHub runner IPs; nothing here works around that.
-3. Aptoide public API (latest + older exact versions via `getVersions`), APKCombo, your own uploads (release `stock-apks`, file `<id>-<version>.apkm|xapk|apks|apk`),
+4. Aptoide public API (latest + older exact versions via `getVersions`), APKCombo, your own uploads (release `stock-apks`, file `<id>-<version>.apkm|xapk|apks|apk`),
    `justapk` (`apkmirror`, `apkcombo`, `uptodown`, `apk20`, `fdroid`), APKPure via apkeep (only for apps with `"allow_apkpure": true`; APKPure has been
    reported modifying apps, so use at your own risk), `apkdgo` (`apkcombo`, `fdroid`).
 

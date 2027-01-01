@@ -198,6 +198,51 @@ def _download_stock(app, version, vcode, work, dl_tools):
                             os.remove(p)
                         return str(bundle), "googleplay"
 
+    code0 = vcode or app.get("version_codes", {}).get(version)
+
+    # 1b) Google Play via goopdl (anonymous Aurora Store dispenser, no credentials needed)
+    if shutil.which("goopdl"):
+        cands = [str(code0)] if code0 else ([version] if version else []) + ([""] if app.get("any_version") else [])
+        for ver in cands:
+            _fresh(dl)
+            cmd = ["goopdl", "download", app["package"], "--splits", "-a", "arm64", "-o", str(dl)]
+            if ver:
+                cmd += ["-v", ver]
+            try:
+                run(cmd, timeout=180)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as e:
+                errors.append(f"goopdl {ver or 'latest'}: {e}")
+                continue
+            parts = sorted(glob.glob(str(dl / "**" / "*.apk"), recursive=True))
+            if not parts:
+                continue
+            try:
+                _, got_code, got_name = badging(max(parts, key=os.path.getsize))
+            except Exception as e:
+                errors.append(f"goopdl {ver or 'latest'}: cannot read version ({e})")
+                continue
+            ok = (got_code == int(code0)) if code0 else (app.get("any_version") or got_name == version)
+            if not ok:
+                errors.append(f"goopdl: downloaded {got_name} ({got_code}), wanted {version}" + (f" ({code0})" if code0 else ""))
+                continue
+            if len(parts) == 1:
+                return parts[0], "goopdl"
+            bundle = dl / f"{app['id']}-goopdl.apks"
+            with zipfile.ZipFile(bundle, "w") as z:
+                for p in parts:
+                    z.write(p, os.path.basename(p))
+            for p in parts:
+                os.remove(p)
+            return str(bundle), "goopdl"
+
+    # 1c) AndroidPot (androidpot.net, direct arm64 XAPK/APK downloads)
+    f = attempt("androidpot", [sys.executable, str(Path(__file__).with_name("androidpot.py")), app["package"],
+                               "--version", version, "--vcode", str(code0 or ""),
+                               *(["--any-version"] if app.get("any_version") else []),
+                               "--out", str(dl)], timeout=180)
+    if f:
+        return f, "androidpot"
+
     # 2) APKMirror, independent clients, normal requests, each retried (it fails at random)
     src = app["apkmirror"]
     for tool in ("apkmirror", "apkmirror_orig", "apkmirror_fork"):

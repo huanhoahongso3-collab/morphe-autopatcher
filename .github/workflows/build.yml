@@ -83,8 +83,8 @@ jobs:
           [ -f tools/_f/apkmd ] && mv tools/_f/apkmd tools/apkmd-fork || true
           chmod +x tools/apkd tools/apkmd tools/apkeep tools/apkmd-orig tools/apkmd-fork 2>/dev/null || true
 
-      - name: Install justapk
-        run: pip install justapk gplaydl
+      - name: Install Python downloaders
+        run: pip install justapk gplaydl goopdl
 
       - name: Patch apps
         run: |
