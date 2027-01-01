@@ -154,6 +154,22 @@ def build_patch_selection_args(app):
     return args
 
 
+def build_lspatch_cmd(lspatch_jar, stock_apk, module_apk, out_dir, sigbypass_lv=0):
+    return [
+        "java", "-jar", lspatch_jar,
+        stock_apk,
+        "-l", str(sigbypass_lv),
+        "-m", module_apk,
+        "-o", str(out_dir),
+        "-f",
+        "-k",
+        os.environ["KEYSTORE_PATH"],
+        os.environ["KEYSTORE_PASSWORD"],
+        os.environ["KEY_ALIAS"],
+        os.environ["KEY_PASSWORD"],
+    ]
+
+
 def download_stock(app, version, vcode, work, dl_tools):
     """Reuse a cached base APK for this exact version, else download (and cache) it."""
     if not version:
@@ -394,6 +410,7 @@ def main():
     ap.add_argument("--work", default="work")
     ap.add_argument("--cli", required=True)
     ap.add_argument("--editor", required=True)
+    ap.add_argument("--lspatch", default="")
     ap.add_argument("--apkmd", required=True)
     ap.add_argument("--apkd", required=True)
     ap.add_argument("--apkeep", required=True)
@@ -413,23 +430,44 @@ def main():
         json.dump(kw, open(out / "status.json", "w"), indent=2)
 
     try:
-        tag = gh_tag(app["bundle_repo"])
-        bundle = gh_download(app["bundle_repo"], app["bundle_asset"], work, tag)
-        if a.version:
-            cands = [(a.version, "")]
-        elif app.get("latest"):
-            cands = [("", "")]
+        is_lspatch = app.get("patcher") == "lspatch"
+        if is_lspatch:
+            if not a.lspatch or not os.path.exists(a.lspatch):
+                raise SystemExit("--lspatch jar is missing")
+            lspatch_tag = gh_tag("JingMatrix/LSPatch")
+            if app.get("module_file"):
+                module_apk = app["module_file"]
+                if not os.path.exists(module_apk):
+                    raise SystemExit(f"module file not found: {module_apk}")
+                _, _, mod_vname = badging(module_apk)
+                tag = f"v{mod_vname.lstrip('v')}-{lspatch_tag}" if mod_vname else lspatch_tag
+            elif app.get("module_repo") and app.get("module_asset"):
+                mod_tag = gh_tag(app["module_repo"])
+                module_apk = gh_download(app["module_repo"], app["module_asset"], work, mod_tag)
+                tag = f"{mod_tag}-{lspatch_tag}"
+            else:
+                raise SystemExit("lspatch app requires module_file or module_repo+module_asset")
+            patches_repo = app.get("module_repo") or "JingMatrix/LSPatch"
+            cands = [(a.version, "")] if a.version else [("", "")]
         else:
-            cands = supported_versions(a.cli, bundle, app["package"])[:6]
+            tag = gh_tag(app["bundle_repo"])
+            bundle = gh_download(app["bundle_repo"], app["bundle_asset"], work, tag)
+            patches_repo = app["bundle_repo"]
+            if a.version:
+                cands = [(a.version, "")]
+            elif app.get("latest"):
+                cands = [("", "")]
+            else:
+                cands = supported_versions(a.cli, bundle, app["package"])[:6]
 
         prev = {}
         if os.path.exists(a.prev):
             prev = next((x for x in json.load(open(a.prev)).get("apps", []) if x["id"] == app["id"]), {})
         newest = cands[0][0]
-        if not app.get("latest") and not a.force and prev.get("patchesVersion") == tag and (app.get("any_version") or prev.get("appVersion") == newest):
+        if not is_lspatch and not app.get("latest") and not a.force and prev.get("patchesVersion") == tag and (app.get("any_version") or prev.get("appVersion") == newest):
             status(status="skipped", reason="no change", patchesVersion=tag, appVersion=newest)
             return
-        if not app.get("latest") and not a.force and prev.get("patchesVersion") == tag and prev.get("appVersion"):
+        if not is_lspatch and not app.get("latest") and not a.force and prev.get("patchesVersion") == tag and prev.get("appVersion"):
             # same patches: only look at builds newer than what we already ship (never downgrade)
             cands = [c for c in cands if vkey(c[0]) > vkey(prev["appVersion"])] or cands[:1]
 
@@ -476,36 +514,45 @@ def main():
             else:
                 raise SystemExit(str(e))
 
-        if app.get("latest") and not a.force:
+        if (is_lspatch or app.get("latest")) and not a.force:
             _, _, sn = badging(stock)
             if prev.get("patchesVersion") == tag and prev.get("appVersion") == sn:
                 status(status="skipped", reason="no change", patchesVersion=tag, appVersion=sn)
                 return
 
-        patched = str(work / "patched.apk")
-        # default patch set, plus any patches the app config forces on (e.g. GmsCore support)
-        selection_args = build_patch_selection_args(app)
-        pcmd = ["java", "-jar", a.cli, "patch", "-p", bundle, *selection_args,
-                *(["--exclusive"] if app.get("exclusive") else []),
-                "-o", patched,
-                "--keystore", os.environ["KEYSTORE_PATH"],
-                "--keystore-password", os.environ["KEYSTORE_PASSWORD"],
-                "--keystore-entry-alias", os.environ["KEY_ALIAS"],
-                "--keystore-entry-password", os.environ["KEY_PASSWORD"],
-                "--striplibs", "arm64-v8a,armeabi-v7a" if app.get("allow_32bit") else "arm64-v8a",   # arm64 only (allow_32bit apps keep v7a too)
-                "--continue-on-error",
-                stock]
-        print("+", " ".join(map(str, pcmd)), flush=True)
-        proc = subprocess.Popen(pcmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        applied0 = False
-        for line in proc.stdout:
-            print(line, end="", flush=True)
-            if "Applying 0 patches" in line:
-                applied0 = True
-        if proc.wait() != 0:
-            raise subprocess.CalledProcessError(proc.returncode, pcmd)
-        if applied0:   # e.g. the app version is not one the patches support: never ship an unpatched build
-            raise SystemExit("0 patches applied: this app version is not supported by the patch bundle")
+        if is_lspatch:
+            lspatch_out = work / "lspatch-out"
+            _fresh(lspatch_out)
+            run(build_lspatch_cmd(a.lspatch, stock, module_apk, lspatch_out, app.get("sigbypass_lv", 0)))
+            apks = sorted(glob.glob(str(lspatch_out / "*.apk")))
+            if not apks:
+                raise SystemExit("lspatch produced no output APK")
+            patched = apks[0]
+        else:
+            patched = str(work / "patched.apk")
+            # default patch set, plus any patches the app config forces on (e.g. GmsCore support)
+            selection_args = build_patch_selection_args(app)
+            pcmd = ["java", "-jar", a.cli, "patch", "-p", bundle, *selection_args,
+                    *(["--exclusive"] if app.get("exclusive") else []),
+                    "-o", patched,
+                    "--keystore", os.environ["KEYSTORE_PATH"],
+                    "--keystore-password", os.environ["KEYSTORE_PASSWORD"],
+                    "--keystore-entry-alias", os.environ["KEY_ALIAS"],
+                    "--keystore-entry-password", os.environ["KEY_PASSWORD"],
+                    "--striplibs", "arm64-v8a,armeabi-v7a" if app.get("allow_32bit") else "arm64-v8a",   # arm64 only (allow_32bit apps keep v7a too)
+                    "--continue-on-error",
+                    stock]
+            print("+", " ".join(map(str, pcmd)), flush=True)
+            proc = subprocess.Popen(pcmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            applied0 = False
+            for line in proc.stdout:
+                print(line, end="", flush=True)
+                if "Applying 0 patches" in line:
+                    applied0 = True
+            if proc.wait() != 0:
+                raise subprocess.CalledProcessError(proc.returncode, pcmd)
+            if applied0:   # e.g. the app version is not one the patches support: never ship an unpatched build
+                raise SystemExit("0 patches applied: this app version is not supported by the patch bundle")
 
         pkg, vcode, vname = badging(patched)
         real = vname or version
@@ -515,7 +562,7 @@ def main():
         meta = {
             "id": app["id"], "name": app["name"], "package": pkg,
             "appVersion": real, "appVersionCode": vcode,
-            "patchesRepo": app["bundle_repo"], "patchesVersion": tag,
+            "patchesRepo": patches_repo, "patchesVersion": tag,
             "asset": asset, "sha256": sha256(final), "size": final.stat().st_size,
             "source": provider,
         }

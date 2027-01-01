@@ -207,8 +207,10 @@
       "id": "spotify",
       "name": "Spotify",
       "package": "com.spotify.music",
-      "bundle_repo": "huanhoahongso3-collab/groupstickerfix-morphe",
-      "bundle_asset": "patches-*.mpp",
+      "patcher": "lspatch",
+      "sigbypass_lv": 0,
+      "module_file": "modules/spotxero.apk",
+      "module_repo": "s1ddhants1/spotxero",
       "apkmirror": {
         "org": "spotify-ab",
         "repo": "spotify-music-and-podcasts"
@@ -218,19 +220,7 @@
         "repo": "com.spotify.music"
       },
       "any_version": true,
-      "latest": true,
-      "exclusive": true,
-      "enable": [
-        "Custom Xposed Module Loader (Pine)"
-      ],
-      "options": {
-        "Custom Xposed Module Loader (Pine)": {
-          "modulePackages": [
-            "io.github.s1ddhants1.spotxero"
-          ],
-          "stealthMode": true
-        }
-      }
+      "latest": true
     }
   ]
 }

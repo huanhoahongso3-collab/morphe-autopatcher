@@ -15,7 +15,7 @@ on:
         default: ""
   push:
     branches: [main]
-    paths: ["app/**", "build.gradle.kts", "settings.gradle.kts", "gradle.properties", "scripts/**", "config/**", ".github/workflows/build.yml"]
+    paths: ["app/**", "build.gradle.kts", "settings.gradle.kts", "gradle.properties", "scripts/**", "config/**", "modules/**", ".github/workflows/build.yml"]
 
 concurrency:
   group: build
@@ -73,6 +73,8 @@ jobs:
           mv tools/apkd-*-linux-amd64 tools/apkd
           gh release download -R EFForg/apkeep --pattern apkeep-x86_64-unknown-linux-gnu --dir tools
           mv tools/apkeep-x86_64-unknown-linux-gnu tools/apkeep
+          gh release download -R JingMatrix/LSPatch --pattern 'lspatch-*-release.jar' --dir tools
+          mv tools/lspatch-*-release.jar tools/lspatch.jar
           # three independent APKMirror clients, each in its own folder
           mkdir -p tools/_a tools/_o tools/_f
           gh release download -R AzimsTech/apkmirror-downloader --pattern apkmd --dir tools/_a
@@ -95,7 +97,7 @@ jobs:
             echo "::group::$id"
             python3 scripts/build_app.py --app "$id" --out "artifacts/app-$id" \
               --work "work/$id" --prev prev/versions.json \
-              --cli tools/morphe.jar --editor tools/apkeditor.jar \
+              --cli tools/morphe.jar --editor tools/apkeditor.jar --lspatch tools/lspatch.jar \
               --apkd tools/apkd --apkeep tools/apkeep --apkmd tools/apkmd --apkmd-orig tools/apkmd-orig --apkmd-fork tools/apkmd-fork \
               ${{ inputs.force && '--force' || '' }} || true
             cat "artifacts/app-$id/status.json" 2>/dev/null || true

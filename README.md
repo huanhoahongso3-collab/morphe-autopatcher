@@ -26,7 +26,7 @@ version rose.
 | CapCut | codeberg.org/kveld9/kveld-extra-morphe-patches |
 | Locket | toidicakhia/morphe-app-patches |
 | Proton VPN | hxreborn/morphe-patches |
-| Spotify | huanhoahongso3-collab/groupstickerfix-morphe |
+| Spotify | s1ddhants1/spotxero (LSPatch) |
 
 MicroG-RE is installed/updated straight from `MorpheApp/morphe-microg` releases (not rebuilt). The manager is built
 from `main` and shipped in the same release; it updates itself. `config/apps.json` is the single source of truth.
