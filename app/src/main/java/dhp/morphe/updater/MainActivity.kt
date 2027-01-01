@@ -89,6 +89,7 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -898,65 +899,8 @@ fun ItemCard(item: Item, onAction: () -> Unit, onUninstall: () -> Unit, modifier
                     )
                     StatusPill(item.status)
                 }
-                if (item.kind != Kind.MANAGER && item.status != Status.NOT_INSTALLED && item.progress == null) {
-                    IconButton(onClick = onUninstall) {
-                        Icon(
-                            Icons.Filled.DeleteOutline,
-                            contentDescription = tr("Uninstall", "Gỡ cài đặt"),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                when (val p = item.progress) {
-                    null -> if (item.status != Status.UP_TO_DATE) {
-                        val (label, icon) = when (item.status) {
-                            Status.NOT_INSTALLED -> tr("Install", "Cài") to Icons.Filled.Download
-                            Status.CONFLICT -> tr("Replace", "Thay thế") to Icons.Filled.SwapHoriz
-                            else -> if (item.downloaded) {
-                                tr("Install", "Cài ngay") to Icons.Filled.Download
-                            } else {
-                                tr("Update", "Cập nhật") to Icons.Filled.CloudDownload
-                            }
-                        }
-                        if (isUpdate) {
-                            Button(
-                                onClick = onAction,
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                            ) {
-                                Icon(icon, null, Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(label, maxLines = 1)
-                            }
-                        } else if (isConflict) {
-                            Button(
-                                onClick = onAction,
-                                shape = CircleShape,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.error,
-                                    contentColor = MaterialTheme.colorScheme.onError,
-                                ),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                            ) {
-                                Icon(icon, null, Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(label, maxLines = 1)
-                            }
-                        } else {
-                            FilledTonalButton(
-                                onClick = onAction,
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                            ) {
-                                Icon(icon, null, Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(label, maxLines = 1)
-                            }
-                        }
-                    }
-                    else -> if (p < 0f) {
-                        LoadingIndicator(Modifier.size(36.dp))
-                    }
+                if (item.progress?.let { it < 0f } == true) {
+                    LoadingIndicator(Modifier.size(36.dp))
                 }
             }
 
@@ -1060,6 +1004,75 @@ fun ItemCard(item: Item, onAction: () -> Unit, onUninstall: () -> Unit, modifier
                 }
             }
 
+            // Action buttons row (keeps header row full-width so status pills never clip)
+            val showUninstall = item.kind != Kind.MANAGER && item.status != Status.NOT_INSTALLED
+            val showPrimary = item.status != Status.UP_TO_DATE
+            if (item.progress == null && (showUninstall || showPrimary)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (showUninstall) {
+                        OutlinedButton(
+                            onClick = onUninstall,
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Icon(Icons.Filled.DeleteOutline, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(tr("Uninstall", "Gỡ cài đặt"), maxLines = 1)
+                        }
+                    }
+                    if (showPrimary) {
+                        val (label, icon) = when (item.status) {
+                            Status.NOT_INSTALLED -> tr("Install", "Cài") to Icons.Filled.Download
+                            Status.CONFLICT -> tr("Replace", "Thay thế") to Icons.Filled.SwapHoriz
+                            else -> if (item.downloaded) {
+                                tr("Install", "Cài ngay") to Icons.Filled.Download
+                            } else {
+                                tr("Update", "Cập nhật") to Icons.Filled.CloudDownload
+                            }
+                        }
+                        if (isUpdate) {
+                            Button(
+                                onClick = onAction,
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            ) {
+                                Icon(icon, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(label, maxLines = 1)
+                            }
+                        } else if (isConflict) {
+                            Button(
+                                onClick = onAction,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.error,
+                                    contentColor = MaterialTheme.colorScheme.onError,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            ) {
+                                Icon(icon, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(label, maxLines = 1)
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = onAction,
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            ) {
+                                Icon(icon, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(label, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+
             // Error banner
             item.error?.let { err ->
                 Surface(
@@ -1158,6 +1171,7 @@ private fun StatusPill(status: Status) {
             color = fg,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
