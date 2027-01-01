@@ -156,11 +156,11 @@ def _download_stock(app, version, vcode, work, dl_tools):
     dl = Path(work) / "dl"
     errors = []
 
-    def attempt(label, cmd, prefix=""):
+    def attempt(label, cmd, prefix="", timeout=90):
         _fresh(dl)
         try:
-            run(cmd)
-        except (subprocess.CalledProcessError, OSError) as e:
+            run(cmd, timeout=timeout)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as e:
             errors.append(f"{label}: {e}")
             return None
         return _first_file(dl, prefix)
@@ -175,8 +175,8 @@ def _download_stock(app, version, vcode, work, dl_tools):
             cmd += ["-v", str(code0)]
         _fresh(dl)
         try:
-            run(cmd)
-        except (subprocess.CalledProcessError, OSError) as e:
+            run(cmd, timeout=180)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as e:
             errors.append(f"gplaydl {code0 or version}: {e}")
         else:
             parts = sorted(glob.glob(str(dl / "*.apk")))
@@ -263,10 +263,10 @@ def _download_stock(app, version, vcode, work, dl_tools):
             if f:
                 return f, "apkpure"
 
-    # 5) apkdgo multi-source fallback
-    for source in ("apkcombo", "rustore", "fdroid", "nashstore"):
+    # 5) apkdgo multi-source fallback (skip broken rustore 417 and unreachable nashstore)
+    for source in ("apkcombo", "fdroid"):
         for pkg in ([f"{app['package']}:{vcode}"] if vcode else []) + [app["package"]]:
-            f = attempt(f"apkdgo/{source}/{pkg}", [dl_tools["apkd"], "-s", source, "-p", pkg, "-O", str(dl), "-F"])
+            f = attempt(f"apkdgo/{source}/{pkg}", [dl_tools["apkd"], "-s", source, "-p", pkg, "-O", str(dl), "-F"], timeout=60)
             if f:
                 return f, source
 

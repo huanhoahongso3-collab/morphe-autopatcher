@@ -38,7 +38,7 @@ from `main` and shipped in the same release; it updates itself. `config/apps.jso
    APKMirror often blocks GitHub runner IPs; nothing here works around that.
 3. Aptoide public API (latest + older exact versions via `getVersions`), APKCombo, your own uploads (release `stock-apks`, file `<id>-<version>.apkm|xapk|apks|apk`),
    `justapk` (`apkmirror`, `apkcombo`, `uptodown`, `apk20`, `fdroid`), APKPure via apkeep (only for apps with `"allow_apkpure": true`; APKPure has been
-   reported modifying apps, so use at your own risk), `apkdgo` (`apkcombo`, `rustore`, `fdroid`, `nashstore`).
+   reported modifying apps, so use at your own risk), `apkdgo` (`apkcombo`, `fdroid`).
 
 Every download is checked: the version (code) must match what the patch bundle supports, arm64-v8a must be
 present, and the patcher must actually apply patches (a build with 0 applied patches fails instead of shipping).
