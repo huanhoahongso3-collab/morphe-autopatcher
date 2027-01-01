@@ -506,7 +506,6 @@ fun UpdaterScreen(vm: UpdaterViewModel = viewModel()) {
                                 installed = installedCount,
                                 available = notInstalledCount,
                                 total = st.items.size,
-                                onUpdateAll = vm::updateAll,
                             )
                         }
 
@@ -687,13 +686,7 @@ fun UpdaterScreen(vm: UpdaterViewModel = viewModel()) {
 }
 
 @Composable
-private fun SummaryBanner(
-    pending: Int,
-    installed: Int,
-    available: Int,
-    total: Int,
-    onUpdateAll: () -> Unit,
-) {
+private fun SummaryBanner(pending: Int, installed: Int, available: Int, total: Int) {
     val hasUpdates = pending > 0
     val container = if (hasUpdates) MaterialTheme.colorScheme.primaryContainer
     else MaterialTheme.colorScheme.surfaceContainerHigh
@@ -751,21 +744,6 @@ private fun SummaryBanner(
                 StatChip(tr("Installed", "Đã cài"), installed.toString(), hasUpdates, Modifier.weight(1f))
                 StatChip(tr("Updates", "Cập nhật"), pending.toString(), hasUpdates, Modifier.weight(1f))
                 StatChip(tr("Available", "Chưa cài"), available.toString(), hasUpdates, Modifier.weight(1f))
-            }
-            if (hasUpdates) {
-                Button(
-                    onClick = onUpdateAll,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(vertical = 12.dp),
-                ) {
-                    Icon(Icons.Filled.SystemUpdate, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        tr("Update all ($pending)", "Cập nhật tất cả ($pending)"),
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
             }
         }
     }
