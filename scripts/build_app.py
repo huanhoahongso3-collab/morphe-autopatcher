@@ -490,11 +490,13 @@ def main():
         prev = {}
         if os.path.exists(a.prev):
             prev = next((x for x in json.load(open(a.prev)).get("apps", []) if x["id"] == app["id"]), {})
+        prev_asset_ok = bool(prev.get("asset")) and (Path(a.prev).parent / prev["asset"]).exists()
+        prev_encrypt_ok = bool(prev.get("encrypted")) == bool(app.get("encrypt"))
         newest = cands[0][0]
-        if not is_lspatch and not app.get("latest") and not a.force and prev.get("patchesVersion") == tag and (app.get("any_version") or prev.get("appVersion") == newest):
+        if not is_lspatch and not app.get("latest") and not a.force and prev_asset_ok and prev_encrypt_ok and prev.get("patchesVersion") == tag and (app.get("any_version") or prev.get("appVersion") == newest):
             status(status="skipped", reason="no change", patchesVersion=tag, appVersion=newest)
             return
-        if not is_lspatch and not app.get("latest") and not a.force and prev.get("patchesVersion") == tag and prev.get("appVersion"):
+        if not is_lspatch and not app.get("latest") and not a.force and prev_asset_ok and prev_encrypt_ok and prev.get("patchesVersion") == tag and prev.get("appVersion"):
             # same patches: only look at builds newer than what we already ship (never downgrade)
             cands = [c for c in cands if vkey(c[0]) > vkey(prev["appVersion"])] or cands[:1]
 
@@ -543,7 +545,7 @@ def main():
 
         if (is_lspatch or app.get("latest")) and not a.force:
             _, _, sn = badging(stock)
-            if prev.get("patchesVersion") == tag and prev.get("appVersion") == sn:
+            if prev_asset_ok and prev_encrypt_ok and prev.get("patchesVersion") == tag and prev.get("appVersion") == sn:
                 status(status="skipped", reason="no change", patchesVersion=tag, appVersion=sn)
                 return
 
