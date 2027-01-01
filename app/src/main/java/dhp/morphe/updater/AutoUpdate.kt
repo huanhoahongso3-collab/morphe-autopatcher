@@ -30,7 +30,29 @@ object AutoUpdate {
                 continue
             }
             Notifier.progress(ctx, "$step${it.name}", tr("Installing…", "Đang cài đặt…"), null)
-            val err = Privileged.install(mode, file)
+            var activeFile = file
+            var err = Privileged.install(mode, activeFile)
+            if (err != null) {
+                val low = err.lowercase()
+                if ("parse_failed" in low || "invalid_apk" in low || "parse" in low || "corrupt" in low) {
+                    Repository.deleteCachedApk(ctx, it)
+                    lastPct = -1
+                    val fresh = runCatching {
+                        Repository.download(ctx, it, forceRedownload = true) { p ->
+                            val pct = (p * 100).toInt()
+                            if (pct != lastPct) {
+                                lastPct = pct
+                                Notifier.progress(ctx, "$step${it.name}", tr("Downloading $pct%", "Đang tải $pct%"), pct)
+                            }
+                        }
+                    }.getOrNull()
+                    if (fresh != null) {
+                        activeFile = fresh
+                        Notifier.progress(ctx, "$step${it.name}", tr("Installing…", "Đang cài đặt…"), null)
+                        err = Privileged.install(mode, activeFile)
+                    }
+                }
+            }
             if (err == null) Repository.deleteCachedApk(ctx, it)   // keep a failed download cached for a manual retry
             Notifier.finish(ctx, it.name, if (err == null) tr("Updated", "Đã cập nhật") else tr("Install failed: $err", "Cài đặt thất bại: $err"), itemKey = it.id)
             if (err == null) {

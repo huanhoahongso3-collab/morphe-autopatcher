@@ -228,6 +228,12 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun isCorruptInstallError(status: Int, msg: String?): Boolean {
+        if (status == PackageInstaller.STATUS_FAILURE_INVALID) return true
+        val m = (msg ?: "").lowercase()
+        return "parse_failed" in m || "invalid_apk" in m || "parse" in m || "corrupt" in m
+    }
+
     /**
      * Downloads (or reuses cached verified APK) and installs [item].
      * Returns true if the APK was queued for foreground install because the app was in the background.
@@ -270,7 +276,36 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
         if (silent) {
             setProgress(item.id, -1f)
             Notifier.progress(ctx, "$stepLabel${item.name}", tr("Installing…", "Đang cài đặt…"), null)
-            val (ok, msg, status) = installPrivilegedSuspend(mode0, file)
+            var (ok, msg, status) = installPrivilegedSuspend(mode0, file)
+            if (!ok && isCorruptInstallError(status, msg)) {
+                Repository.deleteCachedApk(ctx, item)
+                lastPct = -1
+                setProgress(item.id, 0f)
+                val fresh = runCatching {
+                    Repository.download(ctx, item, forceRedownload = true) { p ->
+                        setProgress(item.id, p)
+                        val pct = (p * 100).toInt()
+                        if (pct != lastPct) {
+                            lastPct = pct
+                            Notifier.progress(
+                                ctx,
+                                "$stepLabel${item.name}",
+                                tr("Downloading $pct%", "Đang tải $pct%"),
+                                pct,
+                            )
+                        }
+                    }
+                }.getOrNull()
+                if (fresh != null) {
+                    patch(item.id) { it.copy(downloaded = true) }
+                    setProgress(item.id, -1f)
+                    Notifier.progress(ctx, "$stepLabel${item.name}", tr("Installing…", "Đang cài đặt…"), null)
+                    val retry = installPrivilegedSuspend(mode0, fresh)
+                    ok = retry.first
+                    msg = retry.second
+                    status = retry.third
+                }
+            }
             handlePrivilegedResult(item, ok, msg, status)
             return false
         }

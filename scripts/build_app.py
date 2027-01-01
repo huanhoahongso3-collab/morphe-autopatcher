@@ -4,8 +4,32 @@
 Writes <out>/status.json  ({"status": "built"|"skipped"|"failed", ...})
 and, when built, <out>/<asset>.apk + <out>/meta.json.
 """
-import argparse, fnmatch, glob, hashlib, json, os, re, shutil, subprocess, sys, time, zipfile
+import argparse, fnmatch, glob, hashlib, json, os, re, shutil, subprocess, sys, time, urllib.parse, urllib.request, zipfile
 from pathlib import Path
+
+UA = "morphe-autopatcher/1.0"
+
+
+def _forge_host_repo(repo):
+    """Return (host, 'owner/name') for non-GitHub Forgejo/Codeberg repos, else None."""
+    r = repo.strip().rstrip("/")
+    if r.startswith("https://") or r.startswith("http://"):
+        parsed = urllib.parse.urlparse(r)
+        host = parsed.netloc
+        slug = parsed.path.strip("/")
+        if host and host != "github.com":
+            return host, slug
+        return None
+    parts = r.split("/", 1)
+    if len(parts) == 2 and "." in parts[0] and parts[0] != "github.com":
+        return parts[0], parts[1]
+    return None
+
+
+def _forge_get_json(url):
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read())
 
 
 def run(cmd, **kw):
@@ -14,11 +38,41 @@ def run(cmd, **kw):
 
 
 def gh_tag(repo):
+    forge = _forge_host_repo(repo)
+    if forge:
+        host, slug = forge
+        rels = _forge_get_json(f"https://{host}/api/v1/repos/{slug}/releases?limit=10")
+        if not rels:
+            raise SystemExit(f"no releases found in {repo}")
+        stable = [x for x in rels if not x.get("draft") and not x.get("prerelease")]
+        return (stable[0] if stable else rels[0])["tag_name"].strip()
     out = subprocess.check_output(["gh", "release", "view", "-R", repo, "--json", "tagName", "-q", ".tagName"], text=True)
     return out.strip()
 
 
 def gh_download(repo, pattern, dest, tag=None):
+    forge = _forge_host_repo(repo)
+    if forge:
+        host, slug = forge
+        Path(dest).mkdir(parents=True, exist_ok=True)
+        if tag:
+            rel = _forge_get_json(f"https://{host}/api/v1/repos/{slug}/releases/tags/{urllib.parse.quote(tag)}")
+        else:
+            rels = _forge_get_json(f"https://{host}/api/v1/repos/{slug}/releases?limit=10")
+            if not rels:
+                raise SystemExit(f"no releases found in {repo}")
+            stable = [x for x in rels if not x.get("draft") and not x.get("prerelease")]
+            rel = stable[0] if stable else rels[0]
+        matches = [a for a in rel.get("assets", []) if fnmatch.fnmatch(a["name"], pattern)]
+        if not matches:
+            raise SystemExit(f"no asset {pattern} in {repo} ({rel.get('tag_name')})")
+        asset = sorted(matches, key=lambda x: x["name"])[-1]
+        out_path = Path(dest) / asset["name"]
+        print(f"+ download {asset['browser_download_url']} -> {out_path}", flush=True)
+        req = urllib.request.Request(asset["browser_download_url"], headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=120) as r, open(out_path, "wb") as o:
+            shutil.copyfileobj(r, o)
+        return str(out_path)
     cmd = ["gh", "release", "download", "-R", repo, "--pattern", pattern, "--dir", str(dest), "--clobber"]
     if tag:
         cmd.insert(3, tag)
@@ -61,15 +115,36 @@ def _first_file(dl, prefix=""):
 STOCK_CACHE = Path(os.environ.get("STOCK_CACHE", "stock-cache"))
 
 
+def _purge_stock_cache(app_id):
+    for old in glob.glob(str(STOCK_CACHE / f"{app_id}-*")):
+        try:
+            os.remove(old)
+        except OSError:
+            pass
+    Path("stock-cache.changed").write_text("1")   # marker outside the cache: tells the workflow to save a new cache
+
+
+def _is_valid_zip(path):
+    try:
+        if os.path.getsize(path) <= 0:
+            return False
+        with zipfile.ZipFile(path) as z:
+            return bool(z.namelist()) and z.testzip() is None
+    except (OSError, zipfile.BadZipFile, RuntimeError):
+        return False
+
+
 def download_stock(app, version, vcode, work, dl_tools):
     """Reuse a cached base APK for this exact version, else download (and cache) it."""
     for p in glob.glob(str(STOCK_CACHE / f"{app['id']}-{version}.*")):
-        print(f"stock cache hit: {p}", flush=True)
-        return p, "cache"
+        if _is_valid_zip(p):
+            print(f"stock cache hit: {p}", flush=True)
+            return p, "cache"
+        print(f"::warning::corrupt stock cache {p}, deleting and re-downloading", flush=True)
+        _purge_stock_cache(app["id"])
     path, provider = _download_stock(app, version, vcode, work, dl_tools)
     STOCK_CACHE.mkdir(parents=True, exist_ok=True)
-    for old in glob.glob(str(STOCK_CACHE / f"{app['id']}-*")):   # keep one version per app
-        os.remove(old)
+    _purge_stock_cache(app["id"])   # keep one version per app
     ext = os.path.splitext(path)[1] or ".apk"
     shutil.copy(path, STOCK_CACHE / f"{app['id']}-{version}{ext}")
     Path("stock-cache.changed").write_text("1")   # marker outside the cache: tells the workflow to save a new cache
@@ -172,8 +247,8 @@ def _download_stock(app, version, vcode, work, dl_tools):
             if f:
                 return f, "stock-apks"
 
-    # 3) Uptodown / APK20 via justapk (sources without bot protection)
-    for source in ("uptodown", "apk20"):
+    # 3) Multiple stores via justapk
+    for source in ("apkmirror", "apkcombo", "uptodown", "apk20", "fdroid"):
         for extra in (["-v", version], []):
             f = attempt(f"justapk/{source}{extra}",
                         ["justapk", "download", app["package"], "-s", source, "-o", str(dl), "--no-convert"] + extra)
@@ -188,11 +263,12 @@ def _download_stock(app, version, vcode, work, dl_tools):
             if f:
                 return f, "apkpure"
 
-    # 5) apkdgo / APKCombo
-    for pkg in ([f"{app['package']}:{vcode}"] if vcode else []) + [app["package"]]:
-        f = attempt(f"apkdgo/{pkg}", [dl_tools["apkd"], "-s", "apkcombo", "-p", pkg, "-O", str(dl), "-F"])
-        if f:
-            return f, "apkcombo"
+    # 5) apkdgo multi-source fallback
+    for source in ("apkcombo", "rustore", "fdroid", "nashstore"):
+        for pkg in ([f"{app['package']}:{vcode}"] if vcode else []) + [app["package"]]:
+            f = attempt(f"apkdgo/{source}/{pkg}", [dl_tools["apkd"], "-s", source, "-p", pkg, "-O", str(dl), "-F"])
+            if f:
+                return f, source
 
     raise SystemExit("all downloads failed:\n" + "\n".join(errors))
 
@@ -267,11 +343,12 @@ def main():
             cands = [c for c in cands if vkey(c[0]) > vkey(prev["appVersion"])] or cands[:1]
 
         tools = {"apkeep": a.apkeep, "apkd": a.apkd, "apkmirror": a.apkmd, "apkmirror_orig": a.apkmd_orig, "apkmirror_fork": a.apkmd_fork}
-        stock = provider = None
+        stock = provider = used_version = used_vcode = None
         for version, vcode in cands:
             print(f"::group::try {app['id']} {version}", flush=True)
             try:
                 stock, provider = download_stock(app, version, vcode, work, tools)
+                used_version, used_vcode = version, vcode
                 print("::endgroup::")
                 break
             except SystemExit as e:
@@ -279,26 +356,34 @@ def main():
                 print("::endgroup::")
         if not stock:
             raise SystemExit("no source could provide any of: " + ", ".join(v for v, _ in cands))
-        stock = ensure_apk(stock, work, a.editor)
-        # arm64-v8a is mandatory (other ABIs optional): an app with native libs but no arm64 build is a wrong download
-        with zipfile.ZipFile(stock) as z:
-            abis = {n.split("/")[1] for n in z.namelist() if n.startswith("lib/") and n.count("/") >= 2}
-        if abis and "arm64-v8a" not in abis and not app.get("allow_32bit"):
-            for old in glob.glob(str(STOCK_CACHE / f"{app['id']}-*")):
-                os.remove(old)
-            Path("stock-cache.changed").write_text("1")   # persist the purge
-            raise SystemExit(f"base APK has no arm64-v8a libs (only {sorted(abis)}): wrong ABI variant")
-        # never patch (or cache) a base APK that is not the version we asked for
-        try:
-            _, sc, sn = badging(stock)
+        version, vcode = used_version, used_vcode
+
+        def validate_stock(raw_path):
+            merged = ensure_apk(raw_path, work, a.editor)
+            with zipfile.ZipFile(merged) as z:
+                abis = {n.split("/")[1] for n in z.namelist() if n.startswith("lib/") and n.count("/") >= 2}
+            if abis and "arm64-v8a" not in abis and not app.get("allow_32bit"):
+                raise ValueError(f"base APK has no arm64-v8a libs (only {sorted(abis)}): wrong ABI variant")
+            _, sc, sn = badging(merged)
             bad = (sc != int(vcode)) if vcode else (sn != version)
-        except Exception:
-            bad = False
-        if bad and not app.get("any_version"):
-            for old in glob.glob(str(STOCK_CACHE / f"{app['id']}-*")):
-                os.remove(old)
-            Path("stock-cache.changed").write_text("1")   # persist the purge
-            raise SystemExit(f"downloaded base APK is {sn} ({sc}), not the wanted {version}")
+            if bad and not app.get("any_version"):
+                raise ValueError(f"downloaded base APK is {sn} ({sc}), not the wanted {version}")
+            return merged
+
+        try:
+            stock = validate_stock(stock)
+        except Exception as e:
+            _purge_stock_cache(app["id"])
+            if provider == "cache":
+                print(f"::warning::cached stock APK failed validation ({e}); purged cache and re-downloading", flush=True)
+                stock, provider = _download_stock(app, version, vcode, work, tools)
+                STOCK_CACHE.mkdir(parents=True, exist_ok=True)
+                ext = os.path.splitext(stock)[1] or ".apk"
+                shutil.copy(stock, STOCK_CACHE / f"{app['id']}-{version}{ext}")
+                Path("stock-cache.changed").write_text("1")
+                stock = validate_stock(stock)
+            else:
+                raise SystemExit(str(e))
 
         patched = str(work / "patched.apk")
         # default patch set, plus any patches the app config forces on (e.g. GmsCore support)

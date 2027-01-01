@@ -22,8 +22,7 @@ version rose.
 | Messenger | SysAdminDoc/HushMessenger |
 | Instagram | SysAdminDoc/HushGram |
 | Zalo | k4z3x0r/kazexor-patches |
-| Block Blast! | ImNoammm/Noams-Morphe-Patches |
-| CapCut | k4z3x0r/kazexor-patches |
+| CapCut | codeberg.org/kveld9/kveld-extra-morphe-patches |
 | Locket | toidicakhia/morphe-app-patches |
 | Proton VPN | hxreborn/morphe-patches |
 
@@ -36,9 +35,9 @@ from `main` and shipped in the same release; it updates itself. `config/apps.jso
    `GPLAYDL_API_KEY` secret; the linked account must own the app).
 2. APKMirror clients: `AzimsTech`, `tanishqmanuja`, `DeNcHiK3713` `apkmirror-downloader`, then `scripts/apkm.py` (own client).
    APKMirror often blocks GitHub runner IPs; nothing here works around that.
-3. Aptoide public API, APKCombo, your own uploads (release `stock-apks`, file `<id>-<version>.apkm|xapk|apks|apk`),
-   Uptodown/APK20 via justapk, APKPure via apkeep (only for apps with `"allow_apkpure": true`; APKPure has been
-   reported modifying apps, so use at your own risk), apkd.
+3. Aptoide public API (latest + older exact versions via `getVersions`), APKCombo, your own uploads (release `stock-apks`, file `<id>-<version>.apkm|xapk|apks|apk`),
+   `justapk` (`apkmirror`, `apkcombo`, `uptodown`, `apk20`, `fdroid`), APKPure via apkeep (only for apps with `"allow_apkpure": true`; APKPure has been
+   reported modifying apps, so use at your own risk), `apkdgo` (`apkcombo`, `rustore`, `fdroid`, `nashstore`).
 
 Every download is checked: the version (code) must match what the patch bundle supports, arm64-v8a must be
 present, and the patcher must actually apply patches (a build with 0 applied patches fails instead of shipping).

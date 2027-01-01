@@ -149,6 +149,15 @@ object Repository {
         runCatching { partFile(ctx, item).delete() }
     }
 
+    /** Clears all cached APKs and partial downloads in the updates cache directory. */
+    fun clearCache(ctx: Context) {
+        cacheDir(ctx).listFiles()?.forEach { runCatching { it.delete() } }
+    }
+
+    /** Total size in bytes of all files currently stored in the updates cache directory. */
+    fun cacheSizeBytes(ctx: Context): Long =
+        cacheDir(ctx).listFiles()?.sumOf { if (it.isFile) it.length() else 0L } ?: 0L
+
     // ---- check ----
     suspend fun check(ctx: Context): List<Item> = withContext(Dispatchers.IO) {
         val items = mutableListOf<Item>()
@@ -214,11 +223,20 @@ object Repository {
     }
 
     // ---- download (resumable + verified + persistent cache) ----
-    suspend fun download(ctx: Context, item: Item, onProgress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
-        // Reuse verified cached APK without redownloading.
-        cachedApk(ctx, item)?.let {
-            onProgress(1f)
-            return@withContext it
+    suspend fun download(
+        ctx: Context,
+        item: Item,
+        forceRedownload: Boolean = false,
+        onProgress: (Float) -> Unit,
+    ): File = withContext(Dispatchers.IO) {
+        if (forceRedownload) {
+            deleteCachedApk(ctx, item)
+        } else {
+            // Reuse verified cached APK without redownloading.
+            cachedApk(ctx, item)?.let {
+                onProgress(1f)
+                return@withContext it
+            }
         }
 
         val dir = cacheDir(ctx)
