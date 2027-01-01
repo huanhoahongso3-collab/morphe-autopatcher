@@ -27,6 +27,7 @@ data class UiState(
     val uninstallRequest: Item? = null,          // UI should open the system uninstall dialog for this item's package
     val uninstallConfirm: Item? = null,          // confirmation dialog before uninstalling any installed app/mod
     val microgPrompt: Item? = null,              // prompt user when installing an app that needs MicroG-RE
+    val oldMicrogPrompt: Item? = null,           // warn user to uninstall legacy app.revanced.android.gms first
     val installRequest: Pair<Item, File>? = null,// UI should launch traditional PackageInstaller for this verified APK
     val installingNotice: String? = null,        // persistent banner warning user not to exit screen during install
     val mode: InstallMode = InstallMode.NORMAL,
@@ -57,6 +58,7 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
     private var activeInstallDeferred: CompletableDeferred<Boolean>? = null
     @Volatile private var activeInstallTarget: Pair<Item, File>? = null
     @Volatile private var pendingReplace: Item? = null
+    @Volatile private var pendingAfterLegacyMicrog: Item? = null
     @Volatile private var drainingQueue = false
     @Volatile private var batchRunning = false
 
@@ -186,8 +188,17 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
         item.id == "youtube" || item.id == "google-photos" ||
             item.pkg == "com.google.android.youtube" || item.pkg == "com.google.android.apps.photos"
 
+    private val legacyMicrogPkg = "app.revanced.android.gms"
+
+    private fun isLegacyMicrogInstalled(): Boolean = try {
+        ctx.packageManager.getPackageInfo(legacyMicrogPkg, 0)
+        true
+    } catch (_: PackageManager.NameNotFoundException) {
+        false
+    }
+
     private fun isMicrogInstalled(): Boolean =
-        listOf(Repository.MICROG_PKG, "app.revanced.android.gms").any { pkg ->
+        listOf(Repository.MICROG_PKG, legacyMicrogPkg).any { pkg ->
             try {
                 ctx.packageManager.getPackageInfo(pkg, 0)
                 true
@@ -195,6 +206,41 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
                 false
             }
         }
+
+    fun dismissOldMicrogPrompt() = _state.update { it.copy(oldMicrogPrompt = null) }
+
+    fun continueInstallNewMicrog(item: Item) {
+        dismissOldMicrogPrompt()
+        update(item, skipMicrogCheck = true)
+    }
+
+    fun uninstallOldMicrogAndInstall(item: Item) {
+        dismissOldMicrogPrompt()
+        val mode = Settings.mode(ctx)
+        if (mode != InstallMode.NORMAL) {
+            viewModelScope.launch {
+                val usable = withContext(Dispatchers.IO) { Privileged.usable(mode) }
+                if (usable) {
+                    val ok = withContext(Dispatchers.IO) { Privileged.uninstall(mode, legacyMicrogPkg) }
+                    if (ok) {
+                        update(item, skipMicrogCheck = true)
+                    } else {
+                        val msg = tr("Could not uninstall the old MicroG.", "Không gỡ được MicroG bản cũ.")
+                        lastErrors[item.id] = msg
+                        patch(item.id) { it.copy(error = msg) }
+                    }
+                } else {
+                    pendingAfterLegacyMicrog = item
+                    pendingReplace = null
+                    _state.update { it.copy(uninstallRequest = item.copy(pkg = legacyMicrogPkg, name = "MicroG (old)")) }
+                }
+            }
+        } else {
+            pendingAfterLegacyMicrog = item
+            pendingReplace = null
+            _state.update { it.copy(uninstallRequest = item.copy(pkg = legacyMicrogPkg, name = "MicroG (old)")) }
+        }
+    }
 
     fun dismissMicrogPrompt() = _state.update { it.copy(microgPrompt = null) }
 
@@ -219,6 +265,10 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
     fun update(item: Item, skipMicrogCheck: Boolean = false) {
         if (item.status == Status.CONFLICT) {
             _state.update { it.copy(conflict = item) }
+            return
+        }
+        if (!skipMicrogCheck && item.kind == Kind.MICROG && isLegacyMicrogInstalled()) {
+            _state.update { it.copy(oldMicrogPrompt = item) }
             return
         }
         if (!skipMicrogCheck && needsMicrog(item) && !isMicrogInstalled()) {
@@ -608,8 +658,14 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearUninstallRequest() = _state.update { it.copy(uninstallRequest = null) }
 
-    /** The system uninstall dialog closed: if replacing an original app and it is gone, install the mod; else refresh. */
+    /** The system uninstall dialog closed: handle legacy MicroG migration, original app replace, or plain refresh. */
     fun afterUninstall() {
+        val nextMicrog = pendingAfterLegacyMicrog
+        if (nextMicrog != null) {
+            pendingAfterLegacyMicrog = null
+            if (!isLegacyMicrogInstalled()) update(nextMicrog, skipMicrogCheck = true) else refresh()
+            return
+        }
         val item = pendingReplace
         pendingReplace = null
         if (item == null) {

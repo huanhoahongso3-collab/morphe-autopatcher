@@ -420,6 +420,48 @@ fun UpdaterScreen(vm: UpdaterViewModel = viewModel()) {
         )
     }
 
+    st.oldMicrogPrompt?.let { m ->
+        AlertDialog(
+            onDismissRequest = vm::dismissOldMicrogPrompt,
+            icon = {
+                Icon(
+                    Icons.Filled.Warning,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            },
+            title = { Text(tr("Old MicroG detected", "Phát hiện MicroG bản cũ")) },
+            text = {
+                Text(
+                    tr(
+                        "You still have the old MicroG (app.revanced.android.gms) installed. " +
+                            "Morphe migrated to a new package (app.morphe.android.gms).\n\n" +
+                            "Uninstall the old MicroG before installing the new one to avoid conflicts.",
+                        "Máy bạn vẫn đang cài MicroG bản cũ (app.revanced.android.gms). " +
+                            "Morphe đã chuyển sang gói mới (app.morphe.android.gms).\n\n" +
+                            "Hãy gỡ MicroG bản cũ trước khi cài bản mới để tránh xung đột.",
+                    ),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { vm.uninstallOldMicrogAndInstall(m) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) {
+                    Text(tr("Uninstall old & install", "Gỡ bản cũ & cài mới"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { vm.continueInstallNewMicrog(m) }) {
+                    Text(tr("Install anyway", "Vẫn cài"))
+                }
+            },
+        )
+    }
+
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     Box(Modifier.fillMaxSize()) {
