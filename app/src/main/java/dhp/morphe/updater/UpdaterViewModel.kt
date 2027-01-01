@@ -25,6 +25,8 @@ data class UiState(
     val error: String? = null,
     val conflict: Item? = null,                  // original app with another signature installed -> ask to uninstall it first
     val uninstallRequest: Item? = null,          // UI should open the system uninstall dialog for this item's package
+    val uninstallConfirm: Item? = null,          // confirmation dialog before uninstalling any installed app/mod
+    val microgPrompt: Item? = null,              // prompt user when installing an app that needs MicroG-RE
     val installRequest: Pair<Item, File>? = null,// UI should launch traditional PackageInstaller for this verified APK
     val installingNotice: String? = null,        // persistent banner warning user not to exit screen during install
     val mode: InstallMode = InstallMode.NORMAL,
@@ -172,10 +174,44 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
     private fun snapshotPendingNames(): List<String> =
         synchronized(queueLock) { pendingInstallQueue.map { it.first.name } }
 
+    private fun needsMicrog(item: Item): Boolean =
+        item.id == "youtube" || item.id == "google-photos" ||
+            item.pkg == "com.google.android.youtube" || item.pkg == "com.google.android.apps.photos"
+
+    private fun isMicrogInstalled(): Boolean = try {
+        ctx.packageManager.getPackageInfo(Repository.MICROG_PKG, 0)
+        true
+    } catch (_: PackageManager.NameNotFoundException) {
+        false
+    }
+
+    fun dismissMicrogPrompt() = _state.update { it.copy(microgPrompt = null) }
+
+    fun installMicrogFromPrompt() {
+        dismissMicrogPrompt()
+        val mg = _state.value.items.firstOrNull { it.kind == Kind.MICROG }
+        if (mg != null) {
+            update(mg, skipMicrogCheck = true)
+        } else {
+            _state.update {
+                it.copy(note = tr("Please install MicroG-RE first.", "Vui lòng cài đặt MicroG-RE trước."))
+            }
+        }
+    }
+
+    fun continueWithoutMicrog(item: Item) {
+        dismissMicrogPrompt()
+        update(item, skipMicrogCheck = true)
+    }
+
     // ---- single update / install ----
-    fun update(item: Item) {
+    fun update(item: Item, skipMicrogCheck: Boolean = false) {
         if (item.status == Status.CONFLICT) {
             _state.update { it.copy(conflict = item) }
+            return
+        }
+        if (!skipMicrogCheck && needsMicrog(item) && !isMicrogInstalled()) {
+            _state.update { it.copy(microgPrompt = item) }
             return
         }
         if (activeProgress.containsKey(item.id)) return
@@ -514,12 +550,51 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun requestUninstall(item: Item) = _state.update { it.copy(uninstallConfirm = item) }
+
+    fun dismissUninstallConfirm() = _state.update { it.copy(uninstallConfirm = null) }
+
+    /** Uninstalls any installed app/mod (silently in Shizuku/Root mode, else system dialog). */
+    fun confirmUninstall(item: Item) {
+        dismissUninstallConfirm()
+        val mode = Settings.mode(ctx)
+        if (mode != InstallMode.NORMAL) {
+            viewModelScope.launch {
+                val usable = withContext(Dispatchers.IO) { Privileged.usable(mode) }
+                if (usable) {
+                    val ok = withContext(Dispatchers.IO) { Privileged.uninstall(mode, item.pkg) }
+                    if (ok) {
+                        lastErrors.remove(item.id)
+                        _state.update {
+                            it.copy(note = tr("Uninstalled ${item.name}.", "Đã gỡ ${item.name}."))
+                        }
+                        refresh()
+                    } else {
+                        val msg = tr("Could not uninstall ${item.name}.", "Không gỡ được ${item.name}.")
+                        lastErrors[item.id] = msg
+                        patch(item.id) { it.copy(error = msg) }
+                    }
+                } else {
+                    pendingReplace = null
+                    _state.update { it.copy(uninstallRequest = item) }
+                }
+            }
+        } else {
+            pendingReplace = null
+            _state.update { it.copy(uninstallRequest = item) }
+        }
+    }
+
     fun clearUninstallRequest() = _state.update { it.copy(uninstallRequest = null) }
 
-    /** The system uninstall dialog closed: if the original app is gone, install the mod right away. */
+    /** The system uninstall dialog closed: if replacing an original app and it is gone, install the mod; else refresh. */
     fun afterUninstall() {
-        val item = pendingReplace ?: return
+        val item = pendingReplace
         pendingReplace = null
+        if (item == null) {
+            refresh()
+            return
+        }
         val gone = try {
             ctx.packageManager.getPackageInfo(item.pkg, 0)
             false

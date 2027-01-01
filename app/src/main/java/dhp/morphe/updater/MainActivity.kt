@@ -350,6 +350,76 @@ fun UpdaterScreen(vm: UpdaterViewModel = viewModel()) {
         )
     }
 
+    st.uninstallConfirm?.let { u ->
+        AlertDialog(
+            onDismissRequest = vm::dismissUninstallConfirm,
+            icon = {
+                Icon(
+                    Icons.Filled.DeleteOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            },
+            title = { Text(tr("Uninstall ${u.name}?", "Gỡ cài đặt ${u.name}?")) },
+            text = {
+                Text(
+                    tr(
+                        "This will remove ${u.name} (${u.pkg}) and its app data from your device.",
+                        "Thao tác này sẽ gỡ ${u.name} (${u.pkg}) và dữ liệu ứng dụng khỏi máy của bạn.",
+                    ),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { vm.confirmUninstall(u) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) {
+                    Text(tr("Uninstall", "Gỡ cài đặt"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = vm::dismissUninstallConfirm) { Text(tr("Cancel", "Hủy")) }
+            },
+        )
+    }
+
+    st.microgPrompt?.let { m ->
+        AlertDialog(
+            onDismissRequest = vm::dismissMicrogPrompt,
+            icon = {
+                Icon(
+                    Icons.Filled.Shield,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            },
+            title = { Text(tr("MicroG-RE required", "Cần cài MicroG-RE")) },
+            text = {
+                Text(
+                    tr(
+                        "${m.name} requires MicroG-RE (GmsCore) to run and sign in.\n\n" +
+                            "Install MicroG-RE first, or continue installing ${m.name} anyway.",
+                        "${m.name} cần MicroG-RE (GmsCore) để chạy và đăng nhập.\n\n" +
+                            "Hãy cài MicroG-RE trước, hoặc vẫn tiếp tục cài ${m.name}.",
+                    ),
+                )
+            },
+            confirmButton = {
+                Button(onClick = vm::installMicrogFromPrompt) {
+                    Text(tr("Install MicroG-RE", "Cài MicroG-RE"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { vm.continueWithoutMicrog(m) }) {
+                    Text(tr("Install anyway", "Vẫn cài"))
+                }
+            },
+        )
+    }
+
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     Box(Modifier.fillMaxSize()) {
@@ -560,6 +630,7 @@ fun UpdaterScreen(vm: UpdaterViewModel = viewModel()) {
                                 ItemCard(
                                     item = item,
                                     onAction = { vm.update(item) },
+                                    onUninstall = { vm.requestUninstall(item) },
                                     modifier = Modifier.animateItem(),
                                 )
                             }
@@ -751,7 +822,7 @@ private fun AppIconBadge(item: Item) {
 }
 
 @Composable
-fun ItemCard(item: Item, onAction: () -> Unit, modifier: Modifier = Modifier) {
+fun ItemCard(item: Item, onAction: () -> Unit, onUninstall: () -> Unit, modifier: Modifier = Modifier) {
     val isUpdate = item.status == Status.UPDATE
     val isConflict = item.status == Status.CONFLICT
     val containerColor = when {
@@ -784,6 +855,15 @@ fun ItemCard(item: Item, onAction: () -> Unit, modifier: Modifier = Modifier) {
                         overflow = TextOverflow.Ellipsis,
                     )
                     StatusPill(item.status)
+                }
+                if (item.kind != Kind.MANAGER && item.status != Status.NOT_INSTALLED && item.progress == null) {
+                    IconButton(onClick = onUninstall) {
+                        Icon(
+                            Icons.Filled.DeleteOutline,
+                            contentDescription = tr("Uninstall", "Gỡ cài đặt"),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 when (val p = item.progress) {
                     null -> if (item.status != Status.UP_TO_DATE) {
