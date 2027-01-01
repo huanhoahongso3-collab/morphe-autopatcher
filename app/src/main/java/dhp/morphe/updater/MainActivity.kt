@@ -930,7 +930,7 @@ fun ItemCard(item: Item, onAction: () -> Unit, onUninstall: () -> Unit, modifier
                     }
                     if (item.availablePatches == null && item.downloaded && item.progress == null && item.status != Status.UP_TO_DATE) {
                         MetaRow(
-                            label = tr("Cache", "Bộ đệm"),
+                            label = tr("Cache", "Bộ nhớ đệm"),
                             value = tr("Ready to install", "Sẵn sàng cài đặt"),
                             trailing = null,
                         )
@@ -1312,7 +1312,7 @@ private fun SettingsScreen(st: SettingsUi, vm: UpdaterViewModel, onBack: () -> U
             }
 
             item(key = "storage") {
-                SettingsCard(Icons.Filled.Storage, tr("Storage & cache", "Bộ nhớ & bộ đệm")) {
+                SettingsCard(Icons.Filled.Storage, tr("Storage & cache", "Bộ nhớ & bộ nhớ đệm")) {
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1341,7 +1341,7 @@ private fun SettingsScreen(st: SettingsUi, vm: UpdaterViewModel, onBack: () -> U
                         ) {
                             Icon(Icons.Filled.DeleteOutline, null, Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(tr("Clear cache", "Xóa bộ đệm"))
+                            Text(tr("Clear cache", "Xóa bộ nhớ đệm"))
                         }
                     }
                 }
