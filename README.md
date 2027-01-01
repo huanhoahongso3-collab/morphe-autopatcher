@@ -27,7 +27,7 @@ version rose.
 | Locket | toidicakhia/morphe-app-patches |
 | Proton VPN | hxreborn/morphe-patches |
 
-MicroG-RE is installed/updated straight from `MorpheApp/MicroG-RE` releases (not rebuilt). The manager is built
+MicroG-RE is installed/updated straight from `MorpheApp/morphe-microg` releases (not rebuilt). The manager is built
 from `main` and shipped in the same release; it updates itself. `config/apps.json` is the single source of truth.
 
 ## Where stock APKs come from (tried in order)

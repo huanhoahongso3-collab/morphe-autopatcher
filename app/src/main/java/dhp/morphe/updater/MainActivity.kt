@@ -988,11 +988,26 @@ fun ItemCard(item: Item, onAction: () -> Unit, onUninstall: () -> Unit, modifier
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (p in 0f..1f) {
                         LinearWavyProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
-                        Text(
-                            tr("Downloading ${(p * 100).toInt()}%", "Đang tải ${(p * 100).toInt()}%"),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                tr("Downloading ${(p * 100).toInt()}%", "Đang tải ${(p * 100).toInt()}%"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            val spd = Repository.formatSpeed(item.speedBytesPerSec)
+                            if (spd.isNotEmpty()) {
+                                Text(
+                                    spd,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
                     } else {
                         Text(
                             tr("Installing…", "Đang cài đặt…"),

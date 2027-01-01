@@ -14,8 +14,14 @@ import java.util.concurrent.TimeUnit
 
 object Repository {
     /** MicroG-RE package + source; adjust here if upstream changes. */
-    const val MICROG_REPO = "MorpheApp/MicroG-RE"
-    const val MICROG_PKG = "app.revanced.android.gms"
+    const val MICROG_REPO = "MorpheApp/morphe-microg"
+    const val MICROG_PKG = "app.morphe.android.gms"
+
+    fun formatSpeed(bps: Long): String = when {
+        bps >= 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f MB/s", bps / (1024.0 * 1024.0))
+        bps >= 1024L -> String.format(java.util.Locale.US, "%d KB/s", bps / 1024L)
+        else -> ""
+    }
 
     private val json = Json { ignoreUnknownKeys = true }
     private val http = OkHttpClient.Builder()
@@ -181,8 +187,9 @@ object Repository {
         // 2) MicroG-RE straight from its own GitHub releases
         runCatching {
             val mg = latest(MICROG_REPO)
-            val asset = mg.assets.firstOrNull { Regex("^microg-[\\d.]+\\.apk$").matches(it.name) }
-                ?: mg.assets.first { it.name.endsWith(".apk") && !it.name.contains("arm") }
+            val asset = mg.assets.firstOrNull { Regex("^microg-[\\d.]+-icon-arm64-v8a\\.apk$").matches(it.name) }
+                ?: mg.assets.firstOrNull { Regex("^microg-[\\d.]+\\.apk$").matches(it.name) }
+                ?: mg.assets.first { it.name.endsWith(".apk") }
             val inst = installed(ctx, MICROG_PKG)
             val saved = savedPatches(ctx, "microg")
             val it = Item(
@@ -227,14 +234,14 @@ object Repository {
         ctx: Context,
         item: Item,
         forceRedownload: Boolean = false,
-        onProgress: (Float) -> Unit,
+        onProgress: (Float, Long) -> Unit,
     ): File = withContext(Dispatchers.IO) {
         if (forceRedownload) {
             deleteCachedApk(ctx, item)
         } else {
             // Reuse verified cached APK without redownloading.
             cachedApk(ctx, item)?.let {
-                onProgress(1f)
+                onProgress(1f, 0L)
                 return@withContext it
             }
         }
@@ -260,11 +267,11 @@ object Repository {
             part.copyTo(out, overwrite = true)
             part.delete()
         }
-        onProgress(1f)
+        onProgress(1f, 0L)
         out
     }
 
-    private fun downloadToPart(item: Item, part: File, allowRetry416: Boolean, onProgress: (Float) -> Unit) {
+    private fun downloadToPart(item: Item, part: File, allowRetry416: Boolean, onProgress: (Float, Long) -> Unit) {
         val existing = if (part.exists() && part.length() > 0L) part.length() else 0L
         val reqBuilder = Request.Builder().url(item.url).header("User-Agent", UA)
         if (existing > 0L) {
@@ -290,19 +297,31 @@ object Repository {
                 else -> item.size
             }
             if (total > 0L && startBytes > 0L) {
-                onProgress((startBytes.toFloat() / total).coerceIn(0f, 1f))
+                onProgress((startBytes.toFloat() / total).coerceIn(0f, 1f), 0L)
             }
             body.byteStream().use { input ->
                 FileOutputStream(part, append).use { output ->
                     val buf = ByteArray(64 * 1024)
                     var done = startBytes
+                    var winStart = android.os.SystemClock.elapsedRealtime()
+                    var winBytes = 0L
+                    var speedBps = 0L
                     while (true) {
                         val n = input.read(buf)
                         if (n < 0) break
                         output.write(buf, 0, n)
                         done += n
+                        winBytes += n
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        val elapsed = now - winStart
+                        if (elapsed >= 250L) {
+                            val instBps = (winBytes * 1000L) / elapsed
+                            speedBps = if (speedBps == 0L) instBps else (speedBps * 7L + instBps * 3L) / 10L
+                            winStart = now
+                            winBytes = 0L
+                        }
                         if (total > 0L) {
-                            onProgress((done.toFloat() / total).coerceIn(0f, 1f))
+                            onProgress((done.toFloat() / total).coerceIn(0f, 1f), speedBps)
                         }
                     }
                     output.flush()

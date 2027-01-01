@@ -49,6 +49,7 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
     private var startupDone = false
     private val lastErrors = ConcurrentHashMap<String, String>()
     private val activeProgress = ConcurrentHashMap<String, Float>()
+    private val activeSpeed = ConcurrentHashMap<String, Long>()
     private val preInstallUpdateTime = ConcurrentHashMap<String, Long>()
     private val queueLock = Any()
     private val pendingInstallQueue = ArrayDeque<Pair<Item, File>>()
@@ -100,6 +101,7 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
         i.copy(
             progress = activeProgress[i.id],
             error = lastErrors[i.id],
+            speedBytesPerSec = activeSpeed[i.id] ?: 0L,
         )
     }
 
@@ -149,9 +151,15 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- progress & state helpers ----
-    private fun setProgress(id: String, p: Float?) {
-        if (p == null) activeProgress.remove(id) else activeProgress[id] = p
-        patch(id) { it.copy(progress = p) }
+    private fun setProgress(id: String, p: Float?, speedBps: Long = 0L) {
+        if (p == null) {
+            activeProgress.remove(id)
+            activeSpeed.remove(id)
+        } else {
+            activeProgress[id] = p
+            if (p >= 0f && speedBps > 0L) activeSpeed[id] = speedBps else activeSpeed.remove(id)
+        }
+        patch(id) { it.copy(progress = p, speedBytesPerSec = if (p != null && p >= 0f) speedBps else 0L) }
     }
 
     private fun patch(id: String, f: (Item) -> Item) =
@@ -178,12 +186,15 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
         item.id == "youtube" || item.id == "google-photos" ||
             item.pkg == "com.google.android.youtube" || item.pkg == "com.google.android.apps.photos"
 
-    private fun isMicrogInstalled(): Boolean = try {
-        ctx.packageManager.getPackageInfo(Repository.MICROG_PKG, 0)
-        true
-    } catch (_: PackageManager.NameNotFoundException) {
-        false
-    }
+    private fun isMicrogInstalled(): Boolean =
+        listOf(Repository.MICROG_PKG, "app.revanced.android.gms").any { pkg ->
+            try {
+                ctx.packageManager.getPackageInfo(pkg, 0)
+                true
+            } catch (_: PackageManager.NameNotFoundException) {
+                false
+            }
+        }
 
     fun dismissMicrogPrompt() = _state.update { it.copy(microgPrompt = null) }
 
@@ -279,17 +290,22 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
         patch(item.id) { it.copy(error = null) }
         setProgress(item.id, 0f)
         var lastPct = -1
+        var lastNotifMs = 0L
 
         val file = runCatching {
-            Repository.download(ctx, item) { p ->
-                setProgress(item.id, p)
+            Repository.download(ctx, item, forceRedownload = false) { p, bps ->
+                setProgress(item.id, p, bps)
                 val pct = (p * 100).toInt()
-                if (pct != lastPct) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (pct != lastPct || now - lastNotifMs >= 500L) {
                     lastPct = pct
+                    lastNotifMs = now
+                    val spd = Repository.formatSpeed(bps)
+                    val base = tr("Downloading $pct%", "Đang tải $pct%")
                     Notifier.progress(
                         ctx,
                         "$stepLabel${item.name}",
-                        tr("Downloading $pct%", "Đang tải $pct%"),
+                        if (spd.isNotEmpty()) "$base • $spd" else base,
                         pct,
                     )
                 }
@@ -316,17 +332,22 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
             if (!ok && isCorruptInstallError(status, msg)) {
                 Repository.deleteCachedApk(ctx, item)
                 lastPct = -1
+                lastNotifMs = 0L
                 setProgress(item.id, 0f)
                 val fresh = runCatching {
-                    Repository.download(ctx, item, forceRedownload = true) { p ->
-                        setProgress(item.id, p)
+                    Repository.download(ctx, item, forceRedownload = true) { p, bps ->
+                        setProgress(item.id, p, bps)
                         val pct = (p * 100).toInt()
-                        if (pct != lastPct) {
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (pct != lastPct || now - lastNotifMs >= 500L) {
                             lastPct = pct
+                            lastNotifMs = now
+                            val spd = Repository.formatSpeed(bps)
+                            val base = tr("Downloading $pct%", "Đang tải $pct%")
                             Notifier.progress(
                                 ctx,
                                 "$stepLabel${item.name}",
-                                tr("Downloading $pct%", "Đang tải $pct%"),
+                                if (spd.isNotEmpty()) "$base • $spd" else base,
                                 pct,
                             )
                         }

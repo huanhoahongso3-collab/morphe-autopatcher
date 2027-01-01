@@ -49,4 +49,5 @@ data class Item(
     val patchesRepo: String = "",    // GitHub "owner/repo" of the patch bundle used for this app
     val availableVersionCode: Long = 0,
     val downloaded: Boolean = false,
+    val speedBytesPerSec: Long = 0L,
 )

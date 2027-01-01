@@ -16,12 +16,17 @@ object AutoUpdate {
         for ((idx, it) in sorted.withIndex()) {
             val step = "(${idx + 1}/${sorted.size}) "
             var lastPct = -1
+            var lastNotifMs = 0L
             val file = runCatching {
-                Repository.download(ctx, it) { p ->
+                Repository.download(ctx, it) { p, bps ->
                     val pct = (p * 100).toInt()
-                    if (pct != lastPct) {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (pct != lastPct || now - lastNotifMs >= 500L) {
                         lastPct = pct
-                        Notifier.progress(ctx, "$step${it.name}", tr("Downloading $pct%", "Đang tải $pct%"), pct)
+                        lastNotifMs = now
+                        val spd = Repository.formatSpeed(bps)
+                        val base = tr("Downloading $pct%", "Đang tải $pct%")
+                        Notifier.progress(ctx, "$step${it.name}", if (spd.isNotEmpty()) "$base • $spd" else base, pct)
                     }
                 }
             }.getOrNull()
@@ -37,12 +42,17 @@ object AutoUpdate {
                 if ("parse_failed" in low || "invalid_apk" in low || "parse" in low || "corrupt" in low) {
                     Repository.deleteCachedApk(ctx, it)
                     lastPct = -1
+                    lastNotifMs = 0L
                     val fresh = runCatching {
-                        Repository.download(ctx, it, forceRedownload = true) { p ->
+                        Repository.download(ctx, it, forceRedownload = true) { p, bps ->
                             val pct = (p * 100).toInt()
-                            if (pct != lastPct) {
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (pct != lastPct || now - lastNotifMs >= 500L) {
                                 lastPct = pct
-                                Notifier.progress(ctx, "$step${it.name}", tr("Downloading $pct%", "Đang tải $pct%"), pct)
+                                lastNotifMs = now
+                                val spd = Repository.formatSpeed(bps)
+                                val base = tr("Downloading $pct%", "Đang tải $pct%")
+                                Notifier.progress(ctx, "$step${it.name}", if (spd.isNotEmpty()) "$base • $spd" else base, pct)
                             }
                         }
                     }.getOrNull()
