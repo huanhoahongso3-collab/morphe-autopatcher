@@ -458,6 +458,7 @@ def main():
                 "--keystore-entry-alias", os.environ["KEY_ALIAS"],
                 "--keystore-entry-password", os.environ["KEY_PASSWORD"],
                 "--striplibs", "arm64-v8a,armeabi-v7a" if app.get("allow_32bit") else "arm64-v8a",   # arm64 only (allow_32bit apps keep v7a too)
+                "--continue-on-error",
                 *enable,
                 stock]
         print("+", " ".join(map(str, pcmd)), flush=True)
