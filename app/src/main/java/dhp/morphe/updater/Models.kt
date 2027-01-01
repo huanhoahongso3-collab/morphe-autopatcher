@@ -19,6 +19,7 @@ data class AppMeta(
     val appVersion: String, val appVersionCode: Long = 0,
     val patchesRepo: String = "", val patchesVersion: String,
     val asset: String, val sha256: String, val size: Long = 0,
+    val encrypted: Boolean = false,
 )
 
 @Serializable
@@ -50,4 +51,5 @@ data class Item(
     val availableVersionCode: Long = 0,
     val downloaded: Boolean = false,
     val speedBytesPerSec: Long = 0L,
+    val encrypted: Boolean = false,
 )

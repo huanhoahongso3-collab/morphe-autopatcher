@@ -8,9 +8,14 @@ import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
+import javax.crypto.CipherInputStream
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 object Repository {
     /** MicroG-RE package + source; adjust here if upstream changes. */
@@ -153,6 +158,36 @@ object Repository {
     fun deleteCachedApk(ctx: Context, item: Item) {
         runCatching { apkFile(ctx, item).delete() }
         runCatching { partFile(ctx, item).delete() }
+        runCatching { File(cacheDir(ctx), "${apkFile(ctx, item).name}.enc.part").delete() }
+    }
+
+    private fun decryptAsset(ctx: Context, src: File, dst: File) {
+        val certHex = certs(ctx, ctx.packageName)?.firstOrNull()
+            ?: error("Missing app signature")
+        val keyBytes = MessageDigest.getInstance("SHA-256")
+            .digest("morphe-asset-v1:$certHex".toByteArray(Charsets.UTF_8))
+        val header = ByteArray(5)
+        val iv = ByteArray(12)
+        FileInputStream(src).use { raw ->
+            check(raw.read(header) == 5 && String(header, 0, 4, Charsets.US_ASCII) == "MENC" && header[4].toInt() == 1) {
+                "Invalid encrypted header"
+            }
+            check(raw.read(iv) == 12) { "Truncated IV" }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
+            cipher.updateAAD(header)
+            CipherInputStream(raw, cipher).use { dec ->
+                FileOutputStream(dst).use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = dec.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                    }
+                    out.flush()
+                }
+            }
+        }
     }
 
     /** Clears all cached APKs and partial downloads in the updates cache directory. */
@@ -223,6 +258,7 @@ object Repository {
                 inst?.first, a.appVersion, savedP, a.patchesVersion, url(a.asset), a.sha256, a.size,
                 patchesRepo = a.patchesRepo,
                 availableVersionCode = a.appVersionCode,
+                encrypted = a.encrypted,
             )
             items += it.copy(downloaded = cachedApk(ctx, it) != null)
         }
@@ -249,13 +285,24 @@ object Repository {
         val dir = cacheDir(ctx)
         val out = apkFile(ctx, item)
         val part = partFile(ctx, item)
+        val encPart = File(dir, "${out.name}.enc.part")
         val prefix = "${safeName(item.id)}-"
         // Drop older versions for this app id, keeping only the current target apk/part.
         dir.listFiles()?.filter {
-            it.name.startsWith(prefix) && it.name != out.name && it.name != part.name
+            it.name.startsWith(prefix) && it.name != out.name && it.name != part.name && it.name != encPart.name
         }?.forEach { it.delete() }
 
-        downloadToPart(item, part, allowRetry416 = true, onProgress = onProgress)
+        if (item.encrypted) {
+            downloadToPart(item, encPart, allowRetry416 = true, onProgress = onProgress)
+            runCatching { decryptAsset(ctx, encPart, part) }.onFailure { e ->
+                encPart.delete()
+                part.delete()
+                error(tr("Decryption failed: ${e.message}", "Giải mã thất bại: ${e.message}"))
+            }
+            encPart.delete()
+        } else {
+            downloadToPart(item, part, allowRetry416 = true, onProgress = onProgress)
+        }
 
         if (!isValidApk(ctx, part, item)) {
             part.delete()

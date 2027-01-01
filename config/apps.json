@@ -220,7 +220,8 @@
         "repo": "com.spotify.music"
       },
       "any_version": true,
-      "latest": true
+      "latest": true,
+      "encrypt": true
     }
   ]
 }

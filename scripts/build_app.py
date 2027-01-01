@@ -401,6 +401,33 @@ def sha256(p):
     return h.hexdigest()
 
 
+def signing_cert_sha256():
+    """Return lowercase hex SHA-256 of the release keystore certificate DER bytes."""
+    der = subprocess.check_output([
+        "keytool", "-exportcert",
+        "-keystore", os.environ["KEYSTORE_PATH"],
+        "-storepass", os.environ["KEYSTORE_PASSWORD"],
+        "-alias", os.environ["KEY_ALIAS"],
+    ])
+    return hashlib.sha256(der).hexdigest()
+
+
+def encrypt_asset(src_apk, dst_bin):
+    """Encrypt an APK with AES-256-GCM keyed from the release signing cert SHA-256."""
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    cert_hex = signing_cert_sha256()
+    key = hashlib.sha256(f"morphe-asset-v1:{cert_hex}".encode("utf-8")).digest()
+    header = b"MENC\x01"
+    iv = os.urandom(12)
+    plaintext = Path(src_apk).read_bytes()
+    ct_and_tag = AESGCM(key).encrypt(iv, plaintext, header)
+    with open(dst_bin, "wb") as f:
+        f.write(header)
+        f.write(iv)
+        f.write(ct_and_tag)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--app", required=True)
@@ -556,15 +583,24 @@ def main():
 
         pkg, vcode, vname = badging(patched)
         real = vname or version
-        asset = f"{app['id']}-{real}-patches-{tag.lstrip('v')}.apk"
-        final = out / asset
-        os.replace(patched, final)
+        encrypted = bool(app.get("encrypt"))
+        plain_sha256 = sha256(patched)
+        if encrypted:
+            asset = f"{app['id']}-{real}-patches-{tag.lstrip('v')}.bin"
+            final = out / asset
+            encrypt_asset(patched, final)
+            os.remove(patched)
+        else:
+            asset = f"{app['id']}-{real}-patches-{tag.lstrip('v')}.apk"
+            final = out / asset
+            os.replace(patched, final)
         meta = {
             "id": app["id"], "name": app["name"], "package": pkg,
             "appVersion": real, "appVersionCode": vcode,
             "patchesRepo": patches_repo, "patchesVersion": tag,
-            "asset": asset, "sha256": sha256(final), "size": final.stat().st_size,
+            "asset": asset, "sha256": plain_sha256, "size": final.stat().st_size,
             "source": provider,
+            **({"encrypted": True} if encrypted else {}),
         }
         json.dump(meta, open(out / "meta.json", "w"), indent=2)
         status(status="built", **{k: meta[k] for k in ("appVersion", "patchesVersion")})

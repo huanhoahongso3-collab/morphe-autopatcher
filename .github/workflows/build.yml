@@ -86,7 +86,7 @@ jobs:
           chmod +x tools/apkd tools/apkmd tools/apkeep tools/apkmd-orig tools/apkmd-fork 2>/dev/null || true
 
       - name: Install Python downloaders
-        run: pip install justapk gplaydl goopdl
+        run: pip install justapk gplaydl goopdl cryptography
 
       - name: Patch apps
         run: |
