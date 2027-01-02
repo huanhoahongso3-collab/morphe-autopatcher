@@ -297,7 +297,7 @@ object Repository {
             runCatching { decryptAsset(ctx, encPart, part) }.onFailure { e ->
                 encPart.delete()
                 part.delete()
-                error(tr("Decryption failed: ${e.message}", "Giải mã thất bại: ${e.message}"))
+                error(tr("Decryption failed: ${e.message}", "Giải mã tệp thất bại: ${e.message}"))
             }
             encPart.delete()
         } else {
@@ -306,7 +306,7 @@ object Repository {
 
         if (!isValidApk(ctx, part, item)) {
             part.delete()
-            error(tr("Downloaded APK is corrupted", "Tệp APK tải về bị lỗi"))
+            error(tr("Downloaded APK is corrupted", "Tệp APK tải về bị hỏng"))
         }
 
         if (out.exists()) out.delete()

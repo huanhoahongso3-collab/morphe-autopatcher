@@ -148,7 +148,7 @@ class UpdateService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val n = Notifier.build(this, tr("App Updater", "Trình Cập Nhật"), tr("Starting…", "Đang bắt đầu…"), null)
+        val n = Notifier.build(this, tr("App Updater", "Trình cập nhật"), tr("Starting…", "Đang khởi chạy…"), null)
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(Notifier.PROGRESS_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else startForeground(Notifier.PROGRESS_ID, n)

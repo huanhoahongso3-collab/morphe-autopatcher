@@ -208,8 +208,8 @@ private fun formatSize(bytes: Long): String {
 
 @Composable
 private fun tabTitle(tab: MainTab): String = when (tab) {
-    MainTab.INSTALLED -> tr("App Updater", "Trình Cập Nhật")
-    MainTab.AVAILABLE -> tr("Available", "Chưa cài")
+    MainTab.INSTALLED -> tr("App Updater", "Trình cập nhật")
+    MainTab.AVAILABLE -> tr("Available", "Chưa cài đặt")
     MainTab.ORIGINAL -> tr("Original apps", "Ứng dụng gốc")
     MainTab.SETTINGS -> tr("Settings", "Cài đặt")
 }
@@ -272,7 +272,7 @@ fun UpdaterScreen(vm: UpdaterViewModel = viewModel()) {
             ctx,
             tr(
                 "Installing ${item.name}… Please do not exit this screen",
-                "Đang cài đặt ${item.name}… Vui lòng không thoát màn hình",
+                "Đang cài đặt ${item.name}… Vui lòng giữ nguyên màn hình",
             ),
             Toast.LENGTH_LONG,
         ).show()
@@ -363,7 +363,7 @@ fun UpdaterScreen(vm: UpdaterViewModel = viewModel()) {
                     tint = MaterialTheme.colorScheme.error,
                 )
             },
-            title = { Text(tr("Mod not installed", "Bản mod chưa được cài")) },
+            title = { Text(tr("Mod not installed", "Không thể cài đè bản gốc")) },
             text = {
                 Text(
                     tr(
@@ -371,10 +371,10 @@ fun UpdaterScreen(vm: UpdaterViewModel = viewModel()) {
                             "Android will not replace it in place.\n\n" +
                             "Uninstall the original app first, then install the mod.\n\n" +
                             "Warning: this will erase that app's local data.",
-                        "${c.name} chưa được cài vì ứng dụng gốc (khác chữ ký) đang có trên máy. " +
-                            "Android không cho phép bản mod ghi đè trực tiếp.\n\n" +
-                            "Hãy gỡ ứng dụng gốc trước rồi cài bản mod.\n\n" +
-                            "Cảnh báo: thao tác này sẽ xóa dữ liệu cục bộ của ứng dụng đó.",
+                        "Không thể cài ${c.name} vì máy đang có ứng dụng gốc (khác chữ ký). " +
+                            "Android không cho phép cài đè trực tiếp.\n\n" +
+                            "Bạn cần gỡ bản gốc trước rồi mới cài bản mod.\n\n" +
+                            "Lưu ý: Gỡ ứng dụng gốc sẽ xóa toàn bộ dữ liệu của ứng dụng đó.",
                     ),
                 )
             },
@@ -410,7 +410,7 @@ fun UpdaterScreen(vm: UpdaterViewModel = viewModel()) {
                 Text(
                     tr(
                         "This will remove ${u.name} (${u.pkg}) and its app data from your device.",
-                        "Thao tác này sẽ gỡ ${u.name} (${u.pkg}) và dữ liệu ứng dụng khỏi máy của bạn.",
+                        "Thao tác này sẽ gỡ ${u.name} (${u.pkg}) và xóa toàn bộ dữ liệu của ứng dụng khỏi máy.",
                     ),
                 )
             },
@@ -447,8 +447,8 @@ fun UpdaterScreen(vm: UpdaterViewModel = viewModel()) {
                     tr(
                         "${m.name} requires MicroG-RE (GmsCore) to run and sign in.\n\n" +
                             "Install MicroG-RE first, or continue installing ${m.name} anyway.",
-                        "${m.name} cần MicroG-RE (GmsCore) để chạy và đăng nhập.\n\n" +
-                            "Hãy cài MicroG-RE trước, hoặc vẫn tiếp tục cài ${m.name}.",
+                        "${m.name} cần MicroG-RE (GmsCore) để hoạt động và đăng nhập.\n\n" +
+                            "Hãy cài MicroG-RE trước, hoặc tiếp tục cài ${m.name} ngay.",
                     ),
                 )
             },
@@ -482,9 +482,9 @@ fun UpdaterScreen(vm: UpdaterViewModel = viewModel()) {
                         "You still have the old MicroG (app.revanced.android.gms) installed. " +
                             "Morphe migrated to a new package (app.morphe.android.gms).\n\n" +
                             "Uninstall the old MicroG before installing the new one to avoid conflicts.",
-                        "Máy bạn vẫn đang cài MicroG bản cũ (app.revanced.android.gms). " +
-                            "Morphe đã chuyển sang gói mới (app.morphe.android.gms).\n\n" +
-                            "Hãy gỡ MicroG bản cũ trước khi cài bản mới để tránh xung đột.",
+                        "Máy bạn vẫn đang cài MicroG bản cũ (app.revanced.android.gms), " +
+                            "trong khi Morphe đã chuyển sang gói mới (app.morphe.android.gms).\n\n" +
+                            "Hãy gỡ bản cũ trước khi cài bản mới để tránh xung đột.",
                     ),
                 )
             },
@@ -612,7 +612,7 @@ fun UpdaterScreen(vm: UpdaterViewModel = viewModel()) {
                             ) {
                                 LoadingIndicator(Modifier.size(64.dp))
                                 Text(
-                                    tr("Checking latest releases…", "Đang kiểm tra bản phát hành mới nhất…"),
+                                    tr("Checking latest releases…", "Đang kiểm tra bản mới…"),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -918,10 +918,10 @@ private fun InstalledTabContent(
             item(key = "empty_installed") {
                 EmptyStateCard(
                     icon = Icons.Outlined.Verified,
-                    title = tr("No mods installed yet", "Chưa có bản mod nào được cài"),
+                    title = tr("No mods installed yet", "Chưa có bản mod nào"),
                     subtitle = tr(
                         "Browse the Available tab to install patched apps.",
-                        "Mở mục Chưa cài để cài đặt các ứng dụng đã vá.",
+                        "Mở tab Chưa cài để tải và cài đặt các bản mod.",
                     ),
                     actionLabel = tr("Browse available", "Xem ứng dụng"),
                     onAction = onGoToAvailable,
@@ -985,10 +985,10 @@ private fun AvailableTabContent(
             item(key = "empty_available") {
                 EmptyStateCard(
                     icon = Icons.Filled.CheckCircle,
-                    title = tr("All apps are installed", "Đã cài đặt tất cả ứng dụng"),
+                    title = tr("All apps are installed", "Đã cài hết ứng dụng"),
                     subtitle = tr(
                         "Every tracked app is already installed on your device or listed under Original.",
-                        "Mọi ứng dụng đang theo dõi đều đã có trên máy hoặc nằm trong mục Bản gốc.",
+                        "Tất cả ứng dụng hiện có đều đã cài trên máy hoặc đang ở mục Bản gốc.",
                     ),
                 )
             }
@@ -1039,7 +1039,7 @@ private fun OriginalTabContent(
                         Text(
                             tr(
                                 "These apps are installed with their original (non-mod) signature. Tap Replace to uninstall the original and install the mod.",
-                                "Các ứng dụng này đang dùng chữ ký gốc (chưa mod). Chạm Thay thế để gỡ bản gốc và cài bản mod.",
+                                "Các ứng dụng dưới đây là bản gốc (khác chữ ký với bản mod). Nhấn Thay thế để gỡ bản gốc rồi cài bản mod.",
                             ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -1061,10 +1061,10 @@ private fun OriginalTabContent(
             item(key = "empty_original") {
                 EmptyStateCard(
                     icon = Icons.Filled.CheckCircle,
-                    title = tr("No original apps found", "Không có ứng dụng gốc nào"),
+                    title = tr("No original apps found", "Không có bản gốc xung đột"),
                     subtitle = tr(
                         "None of the tracked apps are currently installed with a conflicting non-mod signature.",
-                        "Không có ứng dụng nào trong danh sách đang cài bằng bản gốc khác chữ ký.",
+                        "Không phát hiện ứng dụng gốc nào trùng với danh sách bản mod.",
                     ),
                 )
             }
@@ -1125,8 +1125,8 @@ private fun SummaryBanner(
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        if (hasUpdates) tr("$updates update(s) ready", "$updates bản cập nhật sẵn sàng")
-                        else tr("All mods up to date", "Mọi bản mod đều mới nhất"),
+                        if (hasUpdates) tr("$updates update(s) ready", "Có $updates bản cập nhật")
+                        else tr("All mods up to date", "Đã cập nhật mới nhất"),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = content,
@@ -1134,8 +1134,8 @@ private fun SummaryBanner(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        if (hasUpdates) tr("Tap Update all or update individually below.", "Chạm Cập nhật tất cả hoặc cập nhật từng ứng dụng bên dưới.")
-                        else tr("Showing only installed mod apps.", "Chỉ hiển thị các bản mod đã cài đặt."),
+                        if (hasUpdates) tr("Tap Update all or update individually below.", "Nhấn Cập nhật tất cả hoặc chọn từng ứng dụng bên dưới.")
+                        else tr("Showing only installed mod apps.", "Chỉ hiển thị các bản mod đã cài trên máy."),
                         style = MaterialTheme.typography.bodySmall,
                         color = content.copy(alpha = 0.8f),
                     )
@@ -1300,7 +1300,7 @@ fun ItemCard(item: Item, onAction: () -> Unit, onUninstall: () -> Unit, modifier
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 MetaRow(
-                    label = tr("App", "Ứng dụng"),
+                    label = tr("App", "Phiên bản"),
                     value = versionValue(item.installedApp, item.availableApp),
                     trailing = formatSize(item.size).takeIf { it.isNotEmpty() },
                 )
@@ -1316,7 +1316,7 @@ fun ItemCard(item: Item, onAction: () -> Unit, onUninstall: () -> Unit, modifier
                 if (item.availablePatches == null && item.downloaded && item.progress == null && item.status != Status.UP_TO_DATE) {
                     MetaRow(
                         label = tr("Cache", "Bộ nhớ đệm"),
-                        value = tr("Ready to install", "Sẵn sàng cài đặt"),
+                        value = tr("Ready to install", "Sẵn sàng cài"),
                         trailing = null,
                     )
                 }
@@ -1413,7 +1413,7 @@ fun ItemCard(item: Item, onAction: () -> Unit, onUninstall: () -> Unit, modifier
                     }
                     if (showPrimary) {
                         val (label, icon) = when (item.status) {
-                            Status.NOT_INSTALLED -> tr("Install", "Cài") to Icons.Filled.Download
+                            Status.NOT_INSTALLED -> tr("Install", "Cài đặt") to Icons.Filled.Download
                             Status.CONFLICT -> tr("Replace", "Thay thế") to Icons.Filled.SwapHoriz
                             else -> if (item.downloaded) {
                                 tr("Install", "Cài ngay") to Icons.Filled.Download
@@ -1523,22 +1523,22 @@ private fun MetaRow(label: String, value: String, trailing: String?) {
 private fun StatusPill(status: Status) {
     val (text, bg, fg) = when (status) {
         Status.UPDATE -> Triple(
-            tr("Update available", "Có bản cập nhật"),
+            tr("Update available", "Có bản mới"),
             MaterialTheme.colorScheme.primary,
             MaterialTheme.colorScheme.onPrimary,
         )
         Status.UP_TO_DATE -> Triple(
-            tr("Up to date", "Đã mới nhất"),
+            tr("Up to date", "Mới nhất"),
             MaterialTheme.colorScheme.secondaryContainer,
             MaterialTheme.colorScheme.onSecondaryContainer,
         )
         Status.NOT_INSTALLED -> Triple(
-            tr("Not installed", "Chưa cài đặt"),
+            tr("Not installed", "Chưa cài"),
             MaterialTheme.colorScheme.surfaceContainerHighest,
             MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Status.CONFLICT -> Triple(
-            tr("Original app", "Bản gốc (khác chữ ký)"),
+            tr("Original app", "Bản gốc"),
             MaterialTheme.colorScheme.error,
             MaterialTheme.colorScheme.onError,
         )
@@ -1585,9 +1585,9 @@ private fun SettingsTabContent(st: SettingsUi, vm: UpdaterViewModel) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item(key = "mode") {
-            SettingsCard(Icons.Filled.Bolt, tr("Install mode", "Chế độ cài đặt")) {
+            SettingsCard(Icons.Filled.Bolt, tr("Install mode", "Phương thức cài đặt")) {
                 val modes = listOf(
-                    InstallMode.NORMAL to tr("Normal", "Thường"),
+                    InstallMode.NORMAL to tr("Normal", "Mặc định"),
                     InstallMode.SHIZUKU to "Shizuku",
                     InstallMode.ROOT to "Root",
                 )
@@ -1601,15 +1601,15 @@ private fun SettingsTabContent(st: SettingsUi, vm: UpdaterViewModel) {
                     }
                 }
                 val (statusMsg, ok) = when (st.mode) {
-                    InstallMode.NORMAL -> tr("Android asks you to confirm every install.", "Android hỏi xác nhận mỗi lần cài.") to true
+                    InstallMode.NORMAL -> tr("Android asks you to confirm every install.", "Android sẽ hiện hộp thoại xác nhận cho mỗi lần cài.") to true
                     InstallMode.SHIZUKU -> when {
-                        !st.priv.shizukuRunning -> tr("Shizuku is not running.", "Shizuku chưa chạy.") to false
-                        !st.priv.shizukuGranted -> tr("Running — tap Shizuku again to grant access.", "Đang chạy — chạm Shizuku lần nữa để cấp quyền.") to false
-                        else -> tr("Connected: silent installs enabled.", "Đã kết nối: bật cài đặt im lặng.") to true
+                        !st.priv.shizukuRunning -> tr("Shizuku is not running.", "Shizuku chưa hoạt động.") to false
+                        !st.priv.shizukuGranted -> tr("Running — tap Shizuku again to grant access.", "Shizuku đang chạy — nhấn lại vào Shizuku để cấp quyền.") to false
+                        else -> tr("Connected: silent installs enabled.", "Đã kết nối Shizuku — hỗ trợ cài đặt tự động không cần xác nhận.") to true
                     }
                     InstallMode.ROOT ->
-                        if (st.priv.rootAvailable) tr("Root granted: silent installs enabled.", "Đã có root: bật cài đặt im lặng.") to true
-                        else tr("Root not available or not granted.", "Không có root hoặc chưa cấp quyền.") to false
+                        if (st.priv.rootAvailable) tr("Root granted: silent installs enabled.", "Đã cấp quyền Root — hỗ trợ cài đặt tự động không cần xác nhận.") to true
+                        else tr("Root not available or not granted.", "Thiết bị chưa có Root hoặc chưa cấp quyền.") to false
                 }
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -1631,22 +1631,22 @@ private fun SettingsTabContent(st: SettingsUi, vm: UpdaterViewModel) {
             SettingsCard(Icons.Filled.Autorenew, tr("Auto updates", "Tự động cập nhật")) {
                 SwitchRow(
                     Icons.Filled.Schedule,
-                    tr("Background updates", "Cập nhật nền"),
-                    tr("Checks twice a week and installs silently.", "Kiểm tra 2 lần mỗi tuần và tự cài cập nhật."),
+                    tr("Background updates", "Cập nhật ngầm"),
+                    tr("Checks twice a week and installs silently.", "Tự kiểm tra 2 lần mỗi tuần và âm thầm cài bản mới."),
                     st.autoUpdate,
                     privOk,
                 ) { vm.setAutoUpdate(it) }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 SwitchRow(
                     Icons.Filled.RocketLaunch,
-                    tr("Update on startup", "Cập nhật khi mở app"),
-                    tr("Checks and installs when this app opens.", "Kiểm tra và cài khi mở ứng dụng này."),
+                    tr("Update on startup", "Cập nhật khi mở ứng dụng"),
+                    tr("Checks and installs when this app opens.", "Tự kiểm tra và cài bản mới ngay khi mở trình cập nhật."),
                     st.autoUpdateOnStart,
                     privOk,
                 ) { vm.setAutoUpdateOnStart(it) }
                 if (!privOk) {
                     Text(
-                        tr("Requires Shizuku or Root mode.", "Cần chế độ Shizuku hoặc Root."),
+                        tr("Requires Shizuku or Root mode.", "Chỉ hoạt động ở chế độ Shizuku hoặc Root."),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1657,7 +1657,7 @@ private fun SettingsTabContent(st: SettingsUi, vm: UpdaterViewModel) {
         item(key = "lang") {
             SettingsCard(Icons.Filled.Language, tr("Language", "Ngôn ngữ")) {
                 val langs = listOf(
-                    AppLang.SYSTEM to tr("System", "Hệ thống"),
+                    AppLang.SYSTEM to tr("System", "Theo hệ thống"),
                     AppLang.ENGLISH to "English",
                     AppLang.VIETNAMESE to "Tiếng Việt",
                 )
@@ -1674,7 +1674,7 @@ private fun SettingsTabContent(st: SettingsUi, vm: UpdaterViewModel) {
         }
 
         item(key = "storage") {
-            SettingsCard(Icons.Filled.Storage, tr("Storage & cache", "Bộ nhớ & bộ nhớ đệm")) {
+            SettingsCard(Icons.Filled.Storage, tr("Storage & cache", "Bộ nhớ đệm")) {
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1682,7 +1682,7 @@ private fun SettingsTabContent(st: SettingsUi, vm: UpdaterViewModel) {
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            tr("Downloaded APKs", "APK đã tải"),
+                            tr("Downloaded APKs", "Tệp APK đã tải"),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Medium,
                         )
@@ -1710,9 +1710,9 @@ private fun SettingsTabContent(st: SettingsUi, vm: UpdaterViewModel) {
         }
 
         item(key = "about") {
-            SettingsCard(Icons.Filled.Info, tr("About", "Thông tin")) {
+            SettingsCard(Icons.Filled.Info, tr("About", "Giới thiệu")) {
                 MetaRow(tr("Version", "Phiên bản"), BuildConfig.VERSION_NAME, "arm64-v8a")
-                MetaRow(tr("Repository", "Kho mã"), BuildConfig.GITHUB_REPO, null)
+                MetaRow(tr("Repository", "Mã nguồn"), BuildConfig.GITHUB_REPO, null)
                 FilledTonalButton(
                     onClick = {
                         ctx.startActivity(
@@ -1727,7 +1727,7 @@ private fun SettingsTabContent(st: SettingsUi, vm: UpdaterViewModel) {
                         Modifier.size(ButtonDefaults.IconSize),
                     )
                     Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                    Text(tr("Open on GitHub", "Mở trên GitHub"))
+                    Text(tr("Open on GitHub", "Xem trên GitHub"))
                 }
                 Text(
                     tr("Open source on GitHub • arm64-v8a", "Mã nguồn mở trên GitHub • arm64-v8a"),

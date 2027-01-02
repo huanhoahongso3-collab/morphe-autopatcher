@@ -121,9 +121,9 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
             val n = withContext(Dispatchers.IO) { runCatching { AutoUpdate.runNow(ctx) }.getOrDefault(-1) }
             _state.update {
                 it.copy(note = when {
-                    n < 0 -> tr("Auto update needs Shizuku or Root (see settings).", "Tự động cập nhật cần Shizuku hoặc Root (xem cài đặt).")
+                    n < 0 -> tr("Auto update needs Shizuku or Root (see settings).", "Tự động cập nhật cần Shizuku hoặc Root (xem trong Cài đặt).")
                     n == 0 -> null
-                    else -> tr("Auto-installed $n update(s).", "Đã tự cài $n bản cập nhật.")
+                    else -> tr("Auto-installed $n update(s).", "Đã tự động cập nhật $n ứng dụng.")
                 })
             }
             runCatching { Repository.check(ctx) }.onSuccess { items ->
@@ -278,7 +278,7 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
         if (activeProgress.containsKey(item.id)) return
         if (batchRunning) {
             _state.update {
-                it.copy(note = tr("An update batch is already running.", "Đang cập nhật hàng loạt, vui lòng đợi."))
+                it.copy(note = tr("An update batch is already running.", "Đang cập nhật hàng loạt, vui lòng chờ hoàn tất."))
             }
             return
         }
@@ -486,7 +486,7 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
         val valid = withContext(Dispatchers.IO) { Repository.isValidApk(ctx, file, item) }
         if (!valid) {
             Repository.deleteCachedApk(ctx, item)
-            val msg = tr("APK is corrupted — please download again", "Tệp APK bị lỗi — vui lòng tải lại")
+            val msg = tr("APK is corrupted — please download again", "Tệp APK bị hỏng — vui lòng tải lại")
             lastErrors[item.id] = msg
             Notifier.finish(ctx, item.name, msg, itemKey = item.id)
             setProgress(item.id, null)
@@ -499,7 +499,7 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
         Notifier.progress(
             ctx,
             "$stepLabel${item.name}",
-            tr("Installing… Please do not exit screen", "Đang cài đặt… Vui lòng không thoát màn hình"),
+            tr("Installing… Please do not exit screen", "Đang cài đặt… Vui lòng giữ nguyên màn hình"),
             null,
         )
         val deferred = CompletableDeferred<Boolean>()
@@ -510,7 +510,7 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
                 installRequest = item to file,
                 installingNotice = tr(
                     "Installing ${item.name}… Please do not exit this screen until installation finishes.",
-                    "Đang cài đặt ${item.name}… Vui lòng không thoát màn hình cho đến khi cài xong.",
+                    "Đang cài đặt ${item.name}… Vui lòng không thoát màn hình cho đến khi hoàn tất.",
                 ),
             )
         }
@@ -527,7 +527,7 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
         activeInstallTarget = null
         val msg = tr(
             "Allow 'Install unknown apps' to install ${item.name}",
-            "Hãy cấp quyền 'Cài đặt ứng dụng không rõ nguồn gốc' để cài ${item.name}",
+            "Hãy bật quyền 'Cài đặt ứng dụng không rõ nguồn gốc' để cài ${item.name}",
         )
         lastErrors[item.id] = msg
         setProgress(item.id, null)
@@ -561,9 +561,9 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 // Keep verified APK cached so the user does NOT have to redownload!
                 val msg = if (resultCode == Activity.RESULT_CANCELED) {
-                    tr("Install canceled — tap Install now to retry", "Đã hủy cài đặt — chạm Cài ngay để thử lại")
+                    tr("Install canceled — tap Install now to retry", "Đã hủy cài đặt — nhấn Cài ngay để thử lại")
                 } else {
-                    tr("Install failed — tap Install now to retry", "Cài đặt thất bại — chạm Cài ngay để thử lại")
+                    tr("Install failed — tap Install now to retry", "Cài đặt thất bại — nhấn Cài ngay để thử lại")
                 }
                 lastErrors[item.id] = msg
                 Notifier.finish(ctx, item.name, msg, itemKey = item.id)
