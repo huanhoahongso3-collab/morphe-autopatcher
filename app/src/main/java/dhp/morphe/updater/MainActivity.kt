@@ -16,17 +16,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -37,18 +33,17 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Autorenew
@@ -58,6 +53,7 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.OpenInNew
@@ -69,17 +65,23 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -89,6 +91,10 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -98,7 +104,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -113,6 +118,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -123,9 +129,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
@@ -178,7 +187,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class AppFilter { ALL, UPDATES, INSTALLED, NOT_INSTALLED }
+private enum class MainTab { INSTALLED, AVAILABLE, ORIGINAL, SETTINGS }
 
 private fun repoUrl(repo: String): String {
     val r = repo.trim().trimEnd('/')
@@ -197,19 +206,34 @@ private fun formatSize(bytes: Long): String {
     else String.format(Locale.US, "%.0f KB", bytes / 1024.0)
 }
 
-private fun sortRank(item: Item): Int = when {
-    item.kind == Kind.MANAGER && item.status == Status.UPDATE -> 0
-    item.status == Status.UPDATE -> 1
-    item.status == Status.CONFLICT -> 2
-    item.status == Status.UP_TO_DATE -> 3
-    item.status == Status.NOT_INSTALLED -> 4
-    else -> 5
+@Composable
+private fun tabTitle(tab: MainTab): String = when (tab) {
+    MainTab.INSTALLED -> tr("App Updater", "Trình Cập Nhật")
+    MainTab.AVAILABLE -> tr("Available", "Chưa cài")
+    MainTab.ORIGINAL -> tr("Original apps", "Ứng dụng gốc")
+    MainTab.SETTINGS -> tr("Settings", "Cài đặt")
+}
+
+@Composable
+private fun tabLabel(tab: MainTab): String = when (tab) {
+    MainTab.INSTALLED -> tr("Installed", "Đã cài")
+    MainTab.AVAILABLE -> tr("Available", "Chưa cài")
+    MainTab.ORIGINAL -> tr("Original", "Bản gốc")
+    MainTab.SETTINGS -> tr("Settings", "Cài đặt")
+}
+
+private fun tabIcon(tab: MainTab, selected: Boolean): ImageVector = when (tab) {
+    MainTab.INSTALLED -> if (selected) Icons.Filled.Verified else Icons.Outlined.Verified
+    MainTab.AVAILABLE -> if (selected) Icons.Filled.Explore else Icons.Outlined.Explore
+    MainTab.ORIGINAL -> if (selected) Icons.Filled.SwapHoriz else Icons.Outlined.SwapHoriz
+    MainTab.SETTINGS -> if (selected) Icons.Filled.Settings else Icons.Outlined.Settings
 }
 
 @Composable
 fun UpdaterScreen(vm: UpdaterViewModel = viewModel()) {
     val st by vm.state.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
+    val useRail = LocalConfiguration.current.screenWidthDp >= 600
 
     // Ask for "install unknown apps" once; PackageInstaller needs it.
     LaunchedEffect(Unit) {
@@ -292,23 +316,43 @@ fun UpdaterScreen(vm: UpdaterViewModel = viewModel()) {
         }
     }
 
-    val pending = st.items.count { it.status == Status.UPDATE && it.kind != Kind.MANAGER }
-    val installedCount = st.items.count { it.status == Status.UP_TO_DATE || it.status == Status.UPDATE }
-    val notInstalledCount = st.items.count { it.status == Status.NOT_INSTALLED }
-
-    var filter by remember { mutableStateOf(AppFilter.ALL) }
-    val visibleItems = remember(st.items, filter) {
-        val filtered = when (filter) {
-            AppFilter.ALL -> st.items
-            AppFilter.UPDATES -> st.items.filter { it.status == Status.UPDATE || it.status == Status.CONFLICT }
-            AppFilter.INSTALLED -> st.items.filter { it.status == Status.UP_TO_DATE || it.status == Status.UPDATE || it.status == Status.CONFLICT }
-            AppFilter.NOT_INSTALLED -> st.items.filter { it.status == Status.NOT_INSTALLED }
-        }
-        filtered.sortedWith(compareBy({ sortRank(it) }, { it.name.lowercase() }))
+    // Partition items cleanly: installed mods vs available vs original (non-mod signature).
+    val installedUpdates = remember(st.items) {
+        st.items
+            .filter { it.status == Status.UPDATE }
+            .sortedWith(compareBy({ if (it.kind == Kind.MANAGER) 0 else 1 }, { it.name.lowercase() }))
+    }
+    val installedUpToDate = remember(st.items) {
+        st.items
+            .filter { it.status == Status.UP_TO_DATE }
+            .sortedBy { it.name.lowercase() }
+    }
+    val availableItems = remember(st.items) {
+        st.items
+            .filter { it.status == Status.NOT_INSTALLED }
+            .sortedBy { it.name.lowercase() }
+    }
+    val originalItems = remember(st.items) {
+        st.items
+            .filter { it.status == Status.CONFLICT }
+            .sortedBy { it.name.lowercase() }
     }
 
-    var showSettings by remember { mutableStateOf(false) }
+    val pending = remember(installedUpdates) {
+        installedUpdates.count { it.kind != Kind.MANAGER }
+    }
+    val updatesCount = installedUpdates.size
+    val modsCount = installedUpdates.size + installedUpToDate.size
+    val originalCount = originalItems.size
 
+    var currentTab by rememberSaveable { mutableStateOf(MainTab.INSTALLED) }
+
+    // Pressing Back on secondary tabs returns to the primary Installed tab.
+    BackHandler(enabled = currentTab != MainTab.INSTALLED) {
+        currentTab = MainTab.INSTALLED
+    }
+
+    // ---- Confirmation & prompt dialogs ----
     st.conflict?.let { c ->
         AlertDialog(
             onDismissRequest = vm::dismissConflict,
@@ -464,8 +508,11 @@ fun UpdaterScreen(vm: UpdaterViewModel = viewModel()) {
     }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val settingsUi = remember(st.mode, st.priv, st.autoUpdate, st.autoUpdateOnStart) {
+        SettingsUi(st.mode, st.priv, st.autoUpdate, st.autoUpdateOnStart)
+    }
 
-    Box(Modifier.fillMaxSize()) {
+    val mainContent: @Composable () -> Unit = {
         Scaffold(
             modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
             containerColor = MaterialTheme.colorScheme.surface,
@@ -473,29 +520,28 @@ fun UpdaterScreen(vm: UpdaterViewModel = viewModel()) {
                 LargeTopAppBar(
                     title = {
                         Text(
-                            tr("App Updater", "Trình Cập Nhật"),
+                            tabTitle(currentTab),
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     },
                     actions = {
-                        IconButton(onClick = { showSettings = true }) {
-                            Icon(Icons.Filled.Settings, tr("Settings", "Cài đặt"))
-                        }
-                        IconButton(onClick = vm::refresh) {
-                            val spin = rememberInfiniteTransition(label = "spin")
-                            val angle by spin.animateFloat(
-                                0f,
-                                360f,
-                                infiniteRepeatable(tween(900, easing = LinearEasing)),
-                                label = "angle",
-                            )
-                            Icon(
-                                Icons.Filled.Refresh,
-                                tr("Refresh", "Làm mới"),
-                                Modifier.rotate(if (st.loading) angle else 0f),
-                            )
+                        if (currentTab != MainTab.SETTINGS) {
+                            IconButton(onClick = vm::refresh) {
+                                val spin = rememberInfiniteTransition(label = "spin")
+                                val angle by spin.animateFloat(
+                                    0f,
+                                    360f,
+                                    infiniteRepeatable(tween(900, easing = LinearEasing)),
+                                    label = "angle",
+                                )
+                                Icon(
+                                    Icons.Filled.Refresh,
+                                    tr("Refresh", "Làm mới"),
+                                    Modifier.rotate(if (st.loading) angle else 0f),
+                                )
+                            }
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -505,8 +551,36 @@ fun UpdaterScreen(vm: UpdaterViewModel = viewModel()) {
                     scrollBehavior = scrollBehavior,
                 )
             },
+            bottomBar = {
+                if (!useRail) {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                        MainTab.entries.forEach { tab ->
+                            val selected = currentTab == tab
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { currentTab = tab },
+                                icon = {
+                                    TabIconWithBadge(
+                                        tab = tab,
+                                        selected = selected,
+                                        updatesCount = updatesCount,
+                                        originalCount = originalCount,
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        tabLabel(tab),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+            },
             floatingActionButton = {
-                if (pending > 0) {
+                if (currentTab == MainTab.INSTALLED && pending > 0) {
                     ExtendedFloatingActionButton(
                         onClick = vm::updateAll,
                         icon = { Icon(Icons.Filled.SystemUpdate, null) },
@@ -517,220 +591,504 @@ fun UpdaterScreen(vm: UpdaterViewModel = viewModel()) {
                 }
             },
         ) { pad ->
-            PullToRefreshBox(
-                isRefreshing = st.loading && st.items.isNotEmpty(),
-                onRefresh = vm::refresh,
+            Crossfade(
+                targetState = currentTab,
                 modifier = Modifier.padding(pad).fillMaxSize(),
-            ) {
-                if (st.loading && st.items.isEmpty()) {
-                    Column(
-                        Modifier.align(Alignment.Center),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        LoadingIndicator(Modifier.size(64.dp))
-                        Text(
-                            tr("Checking latest releases…", "Đang kiểm tra bản phát hành mới nhất…"),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                label = "tab_crossfade",
+            ) { tab ->
+                if (tab == MainTab.SETTINGS) {
+                    SettingsTabContent(settingsUi, vm)
                 } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .alpha(if (st.loading && st.items.isNotEmpty()) 0.72f else 1f),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 104.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    PullToRefreshBox(
+                        isRefreshing = st.loading && st.items.isNotEmpty(),
+                        onRefresh = vm::refresh,
+                        modifier = Modifier.fillMaxSize(),
                     ) {
-                        item(key = "hero") {
-                            SummaryBanner(
-                                pending = pending,
-                                installed = installedCount,
-                                available = notInstalledCount,
-                                total = st.items.size,
-                            )
-                        }
-
-                        st.error?.let { err ->
-                            item(key = "error") {
-                                Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = MaterialTheme.colorScheme.errorContainer,
-                                ) {
-                                    Row(
-                                        Modifier.fillMaxWidth().padding(14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        Icon(
-                                            Icons.Filled.ErrorOutline,
-                                            null,
-                                            tint = MaterialTheme.colorScheme.onErrorContainer,
-                                        )
-                                        Text(
-                                            err,
-                                            color = MaterialTheme.colorScheme.onErrorContainer,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        st.installingNotice?.let { notice ->
-                            item(key = "installing_notice") {
-                                Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                                ) {
-                                    Row(
-                                        Modifier.fillMaxWidth().padding(14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        Icon(
-                                            Icons.Filled.SystemUpdate,
-                                            null,
-                                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                        )
-                                        Text(
-                                            notice,
-                                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Medium,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        st.note?.let { note ->
-                            item(key = "note") {
-                                Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                ) {
-                                    Row(
-                                        Modifier.fillMaxWidth().padding(14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        Icon(
-                                            Icons.Filled.Info,
-                                            null,
-                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        )
-                                        Text(
-                                            note,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (st.items.isNotEmpty()) {
-                            item(key = "filters") {
-                                LazyRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    contentPadding = PaddingValues(vertical = 2.dp),
-                                ) {
-                                    val chips = listOf(
-                                        AppFilter.ALL to tr("All (${st.items.size})", "Tất cả (${st.items.size})"),
-                                        AppFilter.UPDATES to tr("Updates ($pending)", "Cập nhật ($pending)"),
-                                        AppFilter.INSTALLED to tr("Installed ($installedCount)", "Đã cài ($installedCount)"),
-                                        AppFilter.NOT_INSTALLED to tr("Available ($notInstalledCount)", "Chưa cài ($notInstalledCount)"),
-                                    )
-                                    items(chips, key = { it.first.name }) { (f, label) ->
-                                        FilterChip(
-                                            selected = filter == f,
-                                            onClick = { filter = f },
-                                            label = { Text(label) },
-                                            shape = CircleShape,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (visibleItems.isEmpty() && st.items.isNotEmpty()) {
-                            item(key = "empty_filter") {
-                                Box(
-                                    Modifier.fillMaxWidth().padding(vertical = 36.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        tr("No apps in this filter.", "Không có ứng dụng trong mục này."),
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        } else {
-                            items(visibleItems, key = { it.id }) { item ->
-                                ItemCard(
-                                    item = item,
-                                    onAction = { vm.update(item) },
-                                    onUninstall = { vm.requestUninstall(item) },
-                                    modifier = Modifier.animateItem(),
-                                )
-                            }
-                        }
-
-                        item(key = "footer") {
+                        if (st.loading && st.items.isEmpty()) {
                             Column(
-                                Modifier.fillMaxWidth().padding(top = 12.dp),
+                                Modifier.align(Alignment.Center),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                FilledTonalButton(
-                                    onClick = {
-                                        ctx.startActivity(
-                                            Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/${BuildConfig.GITHUB_REPO}")),
-                                        )
-                                    },
-                                    shape = CircleShape,
-                                ) {
-                                    Icon(
-                                        painterResource(R.drawable.ic_github),
-                                        null,
-                                        Modifier.size(ButtonDefaults.IconSize),
-                                    )
-                                    Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                                    Text(BuildConfig.GITHUB_REPO)
-                                }
+                                LoadingIndicator(Modifier.size(64.dp))
                                 Text(
-                                    tr("Open source on GitHub • arm64-v8a", "Mã nguồn mở trên GitHub • arm64-v8a"),
-                                    style = MaterialTheme.typography.labelSmall,
+                                    tr("Checking latest releases…", "Đang kiểm tra bản phát hành mới nhất…"),
+                                    style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                            }
+                        } else {
+                            when (tab) {
+                                MainTab.INSTALLED -> InstalledTabContent(
+                                    loading = st.loading,
+                                    error = st.error,
+                                    installingNotice = st.installingNotice,
+                                    note = st.note,
+                                    updates = installedUpdates,
+                                    upToDate = installedUpToDate,
+                                    pendingCount = pending,
+                                    modsCount = modsCount,
+                                    originalCount = originalCount,
+                                    onAction = vm::update,
+                                    onUninstall = vm::requestUninstall,
+                                    onGoToAvailable = { currentTab = MainTab.AVAILABLE },
+                                    onGoToOriginal = { currentTab = MainTab.ORIGINAL },
+                                )
+                                MainTab.AVAILABLE -> AvailableTabContent(
+                                    loading = st.loading,
+                                    error = st.error,
+                                    installingNotice = st.installingNotice,
+                                    note = st.note,
+                                    items = availableItems,
+                                    onAction = vm::update,
+                                    onUninstall = vm::requestUninstall,
+                                )
+                                MainTab.ORIGINAL -> OriginalTabContent(
+                                    loading = st.loading,
+                                    error = st.error,
+                                    installingNotice = st.installingNotice,
+                                    note = st.note,
+                                    items = originalItems,
+                                    onAction = vm::update,
+                                    onUninstall = vm::requestUninstall,
+                                )
+                                MainTab.SETTINGS -> Unit
                             }
                         }
                     }
                 }
             }
         }
+    }
 
-        val sui = remember(st.mode, st.priv, st.autoUpdate, st.autoUpdateOnStart) {
-            SettingsUi(st.mode, st.priv, st.autoUpdate, st.autoUpdateOnStart)
+    if (useRail) {
+        Row(Modifier.fillMaxSize()) {
+            NavigationRail(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxHeight(),
+            ) {
+                Spacer(Modifier.weight(1f))
+                MainTab.entries.forEach { tab ->
+                    val selected = currentTab == tab
+                    NavigationRailItem(
+                        selected = selected,
+                        onClick = { currentTab = tab },
+                        icon = {
+                            TabIconWithBadge(
+                                tab = tab,
+                                selected = selected,
+                                updatesCount = updatesCount,
+                                originalCount = originalCount,
+                            )
+                        },
+                        label = { Text(tabLabel(tab), maxLines = 1) },
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+            }
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                mainContent()
+            }
         }
-        AnimatedVisibility(
-            visible = showSettings,
-            enter = slideInHorizontally { it } + fadeIn(),
-            exit = slideOutHorizontally { it } + fadeOut(),
+    } else {
+        mainContent()
+    }
+}
+
+@Composable
+private fun TabIconWithBadge(
+    tab: MainTab,
+    selected: Boolean,
+    updatesCount: Int,
+    originalCount: Int,
+) {
+    val icon = tabIcon(tab, selected)
+    when {
+        tab == MainTab.INSTALLED && updatesCount > 0 -> {
+            BadgedBox(
+                badge = {
+                    Badge { Text(updatesCount.toString()) }
+                },
+            ) {
+                Icon(icon, contentDescription = null)
+            }
+        }
+        tab == MainTab.ORIGINAL && originalCount > 0 -> {
+            BadgedBox(
+                badge = {
+                    Badge(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ) {
+                        Text(originalCount.toString())
+                    }
+                },
+            ) {
+                Icon(icon, contentDescription = null)
+            }
+        }
+        else -> Icon(icon, contentDescription = null)
+    }
+}
+
+@Composable
+private fun StatusBanners(
+    error: String?,
+    installingNotice: String?,
+    note: String?,
+) {
+    error?.let { err ->
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.errorContainer,
         ) {
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-                SettingsScreen(sui, vm) { showSettings = false }
+            Row(
+                Modifier.fillMaxWidth().padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(Icons.Filled.ErrorOutline, null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                Text(
+                    err,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+    }
+    installingNotice?.let { notice ->
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.tertiaryContainer,
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(Icons.Filled.SystemUpdate, null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
+                Text(
+                    notice,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+    }
+    note?.let { msg ->
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer,
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(Icons.Filled.Info, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                Text(
+                    msg,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun SummaryBanner(pending: Int, installed: Int, available: Int, total: Int) {
-    val hasUpdates = pending > 0
+private fun SectionHeader(title: String, count: Int) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        ) {
+            Text(
+                count.toString(),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmptyStateCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            modifier = Modifier.size(64.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(30.dp),
+                )
+            }
+        }
+        Text(
+            title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            subtitle,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        if (actionLabel != null && onAction != null) {
+            FilledTonalButton(
+                onClick = onAction,
+                shape = CircleShape,
+                modifier = Modifier.padding(top = 4.dp),
+            ) {
+                Text(actionLabel)
+            }
+        }
+    }
+}
+
+@Composable
+private fun InstalledTabContent(
+    loading: Boolean,
+    error: String?,
+    installingNotice: String?,
+    note: String?,
+    updates: List<Item>,
+    upToDate: List<Item>,
+    pendingCount: Int,
+    modsCount: Int,
+    originalCount: Int,
+    onAction: (Item) -> Unit,
+    onUninstall: (Item) -> Unit,
+    onGoToAvailable: () -> Unit,
+    onGoToOriginal: () -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().alpha(if (loading) 0.72f else 1f),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item(key = "hero") {
+            SummaryBanner(
+                updates = pendingCount,
+                mods = modsCount,
+                original = originalCount,
+                onTapOriginal = if (originalCount > 0) onGoToOriginal else null,
+            )
+        }
+
+        if (error != null || installingNotice != null || note != null) {
+            item(key = "banners") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StatusBanners(error, installingNotice, note)
+                }
+            }
+        }
+
+        if (updates.isEmpty() && upToDate.isEmpty()) {
+            item(key = "empty_installed") {
+                EmptyStateCard(
+                    icon = Icons.Outlined.Verified,
+                    title = tr("No mods installed yet", "Chưa có bản mod nào được cài"),
+                    subtitle = tr(
+                        "Browse the Available tab to install patched apps.",
+                        "Mở mục Chưa cài để cài đặt các ứng dụng đã vá.",
+                    ),
+                    actionLabel = tr("Browse available", "Xem ứng dụng"),
+                    onAction = onGoToAvailable,
+                )
+            }
+        } else {
+            if (updates.isNotEmpty()) {
+                item(key = "hdr_updates") {
+                    SectionHeader(tr("Updates available", "Có bản cập nhật"), updates.size)
+                }
+                items(updates, key = { it.id }) { item ->
+                    ItemCard(
+                        item = item,
+                        onAction = { onAction(item) },
+                        onUninstall = { onUninstall(item) },
+                        modifier = Modifier.animateItem(),
+                    )
+                }
+            }
+            if (upToDate.isNotEmpty()) {
+                item(key = "hdr_uptodate") {
+                    SectionHeader(tr("Up to date", "Đã mới nhất"), upToDate.size)
+                }
+                items(upToDate, key = { it.id }) { item ->
+                    ItemCard(
+                        item = item,
+                        onAction = { onAction(item) },
+                        onUninstall = { onUninstall(item) },
+                        modifier = Modifier.animateItem(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AvailableTabContent(
+    loading: Boolean,
+    error: String?,
+    installingNotice: String?,
+    note: String?,
+    items: List<Item>,
+    onAction: (Item) -> Unit,
+    onUninstall: (Item) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().alpha(if (loading) 0.72f else 1f),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 36.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (error != null || installingNotice != null || note != null) {
+            item(key = "banners") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StatusBanners(error, installingNotice, note)
+                }
+            }
+        }
+
+        if (items.isEmpty()) {
+            item(key = "empty_available") {
+                EmptyStateCard(
+                    icon = Icons.Filled.CheckCircle,
+                    title = tr("All apps are installed", "Đã cài đặt tất cả ứng dụng"),
+                    subtitle = tr(
+                        "Every tracked app is already installed on your device or listed under Original.",
+                        "Mọi ứng dụng đang theo dõi đều đã có trên máy hoặc nằm trong mục Bản gốc.",
+                    ),
+                )
+            }
+        } else {
+            items(items, key = { it.id }) { item ->
+                ItemCard(
+                    item = item,
+                    onAction = { onAction(item) },
+                    onUninstall = { onUninstall(item) },
+                    modifier = Modifier.animateItem(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OriginalTabContent(
+    loading: Boolean,
+    error: String?,
+    installingNotice: String?,
+    note: String?,
+    items: List<Item>,
+    onAction: (Item) -> Unit,
+    onUninstall: (Item) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().alpha(if (loading) 0.72f else 1f),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 36.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (items.isNotEmpty()) {
+            item(key = "original_info") {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.Info,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        Text(
+                            tr(
+                                "These apps are installed with their original (non-mod) signature. Tap Replace to uninstall the original and install the mod.",
+                                "Các ứng dụng này đang dùng chữ ký gốc (chưa mod). Chạm Thay thế để gỡ bản gốc và cài bản mod.",
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (error != null || installingNotice != null || note != null) {
+            item(key = "banners") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StatusBanners(error, installingNotice, note)
+                }
+            }
+        }
+
+        if (items.isEmpty()) {
+            item(key = "empty_original") {
+                EmptyStateCard(
+                    icon = Icons.Filled.CheckCircle,
+                    title = tr("No original apps found", "Không có ứng dụng gốc nào"),
+                    subtitle = tr(
+                        "None of the tracked apps are currently installed with a conflicting non-mod signature.",
+                        "Không có ứng dụng nào trong danh sách đang cài bằng bản gốc khác chữ ký.",
+                    ),
+                )
+            }
+        } else {
+            items(items, key = { it.id }) { item ->
+                ItemCard(
+                    item = item,
+                    onAction = { onAction(item) },
+                    onUninstall = { onUninstall(item) },
+                    modifier = Modifier.animateItem(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SummaryBanner(
+    updates: Int,
+    mods: Int,
+    original: Int,
+    onTapOriginal: (() -> Unit)?,
+) {
+    val hasUpdates = updates > 0
     val container = if (hasUpdates) MaterialTheme.colorScheme.primaryContainer
     else MaterialTheme.colorScheme.surfaceContainerHigh
     val content = if (hasUpdates) MaterialTheme.colorScheme.onPrimaryContainer
@@ -743,17 +1101,17 @@ private fun SummaryBanner(pending: Int, installed: Int, available: Int, total: I
     ) {
         Column(
             Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = if (hasUpdates) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.size(52.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -761,20 +1119,23 @@ private fun SummaryBanner(pending: Int, installed: Int, available: Int, total: I
                             contentDescription = null,
                             tint = if (hasUpdates) MaterialTheme.colorScheme.onPrimary
                             else MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(26.dp),
                         )
                     }
                 }
-                Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        if (hasUpdates) tr("$pending update(s) ready", "$pending bản cập nhật sẵn sàng")
-                        else tr("Everything is up to date", "Tất cả đều mới nhất"),
-                        style = MaterialTheme.typography.titleMedium,
+                        if (hasUpdates) tr("$updates update(s) ready", "$updates bản cập nhật sẵn sàng")
+                        else tr("All mods up to date", "Mọi bản mod đều mới nhất"),
+                        style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = content,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        if (hasUpdates) tr("Tap Update all or choose apps below.", "Chạm Cập nhật tất cả hoặc chọn từng ứng dụng bên dưới.")
-                        else tr("Tracking $total patched apps and tools.", "Đang theo dõi $total ứng dụng và công cụ."),
+                        if (hasUpdates) tr("Tap Update all or update individually below.", "Chạm Cập nhật tất cả hoặc cập nhật từng ứng dụng bên dưới.")
+                        else tr("Showing only installed mod apps.", "Chỉ hiển thị các bản mod đã cài đặt."),
                         style = MaterialTheme.typography.bodySmall,
                         color = content.copy(alpha = 0.8f),
                     )
@@ -784,20 +1145,47 @@ private fun SummaryBanner(pending: Int, installed: Int, available: Int, total: I
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                StatChip(tr("Installed", "Đã cài"), installed.toString(), hasUpdates, Modifier.weight(1f))
-                StatChip(tr("Updates", "Cập nhật"), pending.toString(), hasUpdates, Modifier.weight(1f))
-                StatChip(tr("Available", "Chưa cài"), available.toString(), hasUpdates, Modifier.weight(1f))
+                StatChip(
+                    label = tr("Mods", "Bản mod"),
+                    value = mods.toString(),
+                    highlight = hasUpdates,
+                    modifier = Modifier.weight(1f),
+                )
+                StatChip(
+                    label = tr("Updates", "Cập nhật"),
+                    value = updates.toString(),
+                    highlight = hasUpdates,
+                    modifier = Modifier.weight(1f),
+                )
+                StatChip(
+                    label = tr("Original", "Bản gốc"),
+                    value = original.toString(),
+                    highlight = hasUpdates,
+                    onClick = onTapOriginal,
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
     }
 }
 
 @Composable
-private fun StatChip(label: String, value: String, onPrimaryContainer: Boolean, modifier: Modifier = Modifier) {
+private fun StatChip(
+    label: String,
+    value: String,
+    highlight: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+) {
+    val clickableMod = if (onClick != null) {
+        Modifier.clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button, onClick = onClick)
+    } else {
+        Modifier
+    }
     Surface(
-        modifier = modifier,
+        modifier = modifier.then(clickableMod),
         shape = RoundedCornerShape(16.dp),
-        color = if (onPrimaryContainer) MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
+        color = if (highlight) MaterialTheme.colorScheme.surface.copy(alpha = 0.58f)
         else MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
@@ -813,8 +1201,10 @@ private fun StatChip(label: String, value: String, onPrimaryContainer: Boolean, 
             Text(
                 label,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (onClick != null) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -832,7 +1222,7 @@ private fun AppIconBadge(item: Item) {
         Image(
             bitmap = bitmap,
             contentDescription = item.name,
-            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)),
+            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)),
         )
     } else {
         val (icon, bg, fg) = when (item.kind) {
@@ -853,7 +1243,7 @@ private fun AppIconBadge(item: Item) {
             )
         }
         Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
             color = bg,
             modifier = Modifier.size(48.dp),
         ) {
@@ -870,20 +1260,20 @@ fun ItemCard(item: Item, onAction: () -> Unit, onUninstall: () -> Unit, modifier
     val isConflict = item.status == Status.CONFLICT
     val containerColor = when {
         isUpdate -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-        isConflict -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+        isConflict -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
         else -> MaterialTheme.colorScheme.surfaceContainerLow
     }
 
-    ElevatedCard(
+    Card(
         modifier = modifier.fillMaxWidth().animateContentSize(),
-        colors = CardDefaults.elevatedCardColors(containerColor = containerColor),
-        elevation = CardDefaults.elevatedCardElevation(defaultElevation = if (isUpdate) 2.dp else 0.dp),
+        colors = CardDefaults.cardColors(containerColor = containerColor),
         shape = RoundedCornerShape(24.dp),
     ) {
         Column(
             Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            // Header row
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -904,37 +1294,31 @@ fun ItemCard(item: Item, onAction: () -> Unit, onUninstall: () -> Unit, modifier
                 }
             }
 
-            // Version & size metadata block
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
-                modifier = Modifier.fillMaxWidth(),
+            // Clean typographic metadata (no nested box container)
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Column(
-                    Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
+                MetaRow(
+                    label = tr("App", "Ứng dụng"),
+                    value = versionValue(item.installedApp, item.availableApp),
+                    trailing = formatSize(item.size).takeIf { it.isNotEmpty() },
+                )
+                item.availablePatches?.let { patches ->
                     MetaRow(
-                        label = tr("App", "Ứng dụng"),
-                        value = versionValue(item.installedApp, item.availableApp),
-                        trailing = formatSize(item.size).takeIf { it.isNotEmpty() },
+                        label = tr("Patches", "Bản vá"),
+                        value = versionValue(item.installedPatches, patches),
+                        trailing = if (item.downloaded && item.progress == null && item.status != Status.UP_TO_DATE) {
+                            tr("Ready", "Đã tải")
+                        } else null,
                     )
-                    item.availablePatches?.let { patches ->
-                        MetaRow(
-                            label = tr("Patches", "Bản vá"),
-                            value = versionValue(item.installedPatches, patches),
-                            trailing = if (item.downloaded && item.progress == null && item.status != Status.UP_TO_DATE) {
-                                tr("Ready", "Đã tải")
-                            } else null,
-                        )
-                    }
-                    if (item.availablePatches == null && item.downloaded && item.progress == null && item.status != Status.UP_TO_DATE) {
-                        MetaRow(
-                            label = tr("Cache", "Bộ nhớ đệm"),
-                            value = tr("Ready to install", "Sẵn sàng cài đặt"),
-                            trailing = null,
-                        )
-                    }
+                }
+                if (item.availablePatches == null && item.downloaded && item.progress == null && item.status != Status.UP_TO_DATE) {
+                    MetaRow(
+                        label = tr("Cache", "Bộ nhớ đệm"),
+                        value = tr("Ready to install", "Sẵn sàng cài đặt"),
+                        trailing = null,
+                    )
                 }
             }
 
@@ -949,7 +1333,7 @@ fun ItemCard(item: Item, onAction: () -> Unit, onUninstall: () -> Unit, modifier
                         .clickable {
                             ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                         }
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                        .padding(horizontal = 2.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -1004,10 +1388,13 @@ fun ItemCard(item: Item, onAction: () -> Unit, onUninstall: () -> Unit, modifier
                 }
             }
 
-            // Action buttons row (keeps header row full-width so status pills never clip)
+            // Action row separated by subtle divider
             val showUninstall = item.kind != Kind.MANAGER && item.status != Status.NOT_INSTALLED
             val showPrimary = item.status != Status.UP_TO_DATE
             if (item.progress == null && (showUninstall || showPrimary)) {
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                )
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
@@ -1034,8 +1421,8 @@ fun ItemCard(item: Item, onAction: () -> Unit, onUninstall: () -> Unit, modifier
                                 tr("Update", "Cập nhật") to Icons.Filled.CloudDownload
                             }
                         }
-                        if (isUpdate) {
-                            Button(
+                        when {
+                            isUpdate -> Button(
                                 onClick = onAction,
                                 shape = CircleShape,
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
@@ -1044,8 +1431,7 @@ fun ItemCard(item: Item, onAction: () -> Unit, onUninstall: () -> Unit, modifier
                                 Spacer(Modifier.width(6.dp))
                                 Text(label, maxLines = 1)
                             }
-                        } else if (isConflict) {
-                            Button(
+                            isConflict -> Button(
                                 onClick = onAction,
                                 shape = CircleShape,
                                 colors = ButtonDefaults.buttonColors(
@@ -1058,8 +1444,7 @@ fun ItemCard(item: Item, onAction: () -> Unit, onUninstall: () -> Unit, modifier
                                 Spacer(Modifier.width(6.dp))
                                 Text(label, maxLines = 1)
                             }
-                        } else {
-                            FilledTonalButton(
+                            else -> FilledTonalButton(
                                 onClick = onAction,
                                 shape = CircleShape,
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
@@ -1153,7 +1538,7 @@ private fun StatusPill(status: Status) {
             MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Status.CONFLICT -> Triple(
-            tr("Signature conflict", "Khác chữ ký (bản gốc)"),
+            tr("Original app", "Bản gốc (khác chữ ký)"),
             MaterialTheme.colorScheme.error,
             MaterialTheme.colorScheme.onError,
         )
@@ -1187,171 +1572,168 @@ data class SettingsUi(
     val autoUpdateOnStart: Boolean,
 )
 
-/** Full settings screen with M3 Expressive grouped cards and cache management. */
+/** Settings tab content embedded directly inside the main Scaffold. */
 @Composable
-private fun SettingsScreen(st: SettingsUi, vm: UpdaterViewModel, onBack: () -> Unit) {
+private fun SettingsTabContent(st: SettingsUi, vm: UpdaterViewModel) {
     val ctx = LocalContext.current
     val privOk = st.mode != InstallMode.NORMAL
     var cacheBytes by remember { mutableLongStateOf(Repository.cacheSizeBytes(ctx)) }
 
-    BackHandler(onBack = onBack)
-
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
-
-    Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = MaterialTheme.colorScheme.surface,
-        topBar = {
-            TopAppBar(
-                title = { Text(tr("Settings", "Cài đặt"), fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("Back", "Quay lại"))
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 36.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item(key = "mode") {
+            SettingsCard(Icons.Filled.Bolt, tr("Install mode", "Chế độ cài đặt")) {
+                val modes = listOf(
+                    InstallMode.NORMAL to tr("Normal", "Thường"),
+                    InstallMode.SHIZUKU to "Shizuku",
+                    InstallMode.ROOT to "Root",
+                )
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    modes.forEachIndexed { i, (m, label) ->
+                        SegmentedButton(
+                            selected = st.mode == m,
+                            onClick = { vm.setMode(m) },
+                            shape = SegmentedButtonDefaults.itemShape(i, modes.size),
+                        ) { Text(label, maxLines = 1) }
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
-                scrollBehavior = scrollBehavior,
-            )
-        },
-    ) { pad ->
-        LazyColumn(
-            Modifier.padding(pad).fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 36.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            item(key = "mode") {
-                SettingsCard(Icons.Filled.Bolt, tr("Install mode", "Chế độ cài đặt")) {
-                    val modes = listOf(
-                        InstallMode.NORMAL to tr("Normal", "Thường"),
-                        InstallMode.SHIZUKU to "Shizuku",
-                        InstallMode.ROOT to "Root",
+                }
+                val (statusMsg, ok) = when (st.mode) {
+                    InstallMode.NORMAL -> tr("Android asks you to confirm every install.", "Android hỏi xác nhận mỗi lần cài.") to true
+                    InstallMode.SHIZUKU -> when {
+                        !st.priv.shizukuRunning -> tr("Shizuku is not running.", "Shizuku chưa chạy.") to false
+                        !st.priv.shizukuGranted -> tr("Running — tap Shizuku again to grant access.", "Đang chạy — chạm Shizuku lần nữa để cấp quyền.") to false
+                        else -> tr("Connected: silent installs enabled.", "Đã kết nối: bật cài đặt im lặng.") to true
+                    }
+                    InstallMode.ROOT ->
+                        if (st.priv.rootAvailable) tr("Root granted: silent installs enabled.", "Đã có root: bật cài đặt im lặng.") to true
+                        else tr("Root not available or not granted.", "Không có root hoặc chưa cấp quyền.") to false
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (ok) MaterialTheme.colorScheme.secondaryContainer
+                    else MaterialTheme.colorScheme.errorContainer,
+                ) {
+                    Text(
+                        statusMsg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (ok) MaterialTheme.colorScheme.onSecondaryContainer
+                        else MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                     )
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                        modes.forEachIndexed { i, (m, label) ->
-                            SegmentedButton(
-                                selected = st.mode == m,
-                                onClick = { vm.setMode(m) },
-                                shape = SegmentedButtonDefaults.itemShape(i, modes.size),
-                            ) { Text(label, maxLines = 1) }
-                        }
-                    }
-                    val (statusMsg, ok) = when (st.mode) {
-                        InstallMode.NORMAL -> tr("Android asks you to confirm every install.", "Android hỏi xác nhận mỗi lần cài.") to true
-                        InstallMode.SHIZUKU -> when {
-                            !st.priv.shizukuRunning -> tr("Shizuku is not running.", "Shizuku chưa chạy.") to false
-                            !st.priv.shizukuGranted -> tr("Running — tap Shizuku again to grant access.", "Đang chạy — chạm Shizuku lần nữa để cấp quyền.") to false
-                            else -> tr("Connected: silent installs enabled.", "Đã kết nối: bật cài đặt im lặng.") to true
-                        }
-                        InstallMode.ROOT ->
-                            if (st.priv.rootAvailable) tr("Root granted: silent installs enabled.", "Đã có root: bật cài đặt im lặng.") to true
-                            else tr("Root not available or not granted.", "Không có root hoặc chưa cấp quyền.") to false
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (ok) MaterialTheme.colorScheme.secondaryContainer
-                        else MaterialTheme.colorScheme.errorContainer,
-                    ) {
-                        Text(
-                            statusMsg,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (ok) MaterialTheme.colorScheme.onSecondaryContainer
-                            else MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                        )
+                }
+            }
+        }
+
+        item(key = "updates") {
+            SettingsCard(Icons.Filled.Autorenew, tr("Auto updates", "Tự động cập nhật")) {
+                SwitchRow(
+                    Icons.Filled.Schedule,
+                    tr("Background updates", "Cập nhật nền"),
+                    tr("Checks twice a week and installs silently.", "Kiểm tra 2 lần mỗi tuần và tự cài cập nhật."),
+                    st.autoUpdate,
+                    privOk,
+                ) { vm.setAutoUpdate(it) }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                SwitchRow(
+                    Icons.Filled.RocketLaunch,
+                    tr("Update on startup", "Cập nhật khi mở app"),
+                    tr("Checks and installs when this app opens.", "Kiểm tra và cài khi mở ứng dụng này."),
+                    st.autoUpdateOnStart,
+                    privOk,
+                ) { vm.setAutoUpdateOnStart(it) }
+                if (!privOk) {
+                    Text(
+                        tr("Requires Shizuku or Root mode.", "Cần chế độ Shizuku hoặc Root."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        item(key = "lang") {
+            SettingsCard(Icons.Filled.Language, tr("Language", "Ngôn ngữ")) {
+                val langs = listOf(
+                    AppLang.SYSTEM to tr("System", "Hệ thống"),
+                    AppLang.ENGLISH to "English",
+                    AppLang.VIETNAMESE to "Tiếng Việt",
+                )
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    langs.forEachIndexed { i, (l, label) ->
+                        SegmentedButton(
+                            selected = Lang.current == l,
+                            onClick = { Lang.set(ctx, l) },
+                            shape = SegmentedButtonDefaults.itemShape(i, langs.size),
+                        ) { Text(label, maxLines = 1) }
                     }
                 }
             }
+        }
 
-            item(key = "updates") {
-                SettingsCard(Icons.Filled.Autorenew, tr("Auto updates", "Tự động cập nhật")) {
-                    SwitchRow(
-                        Icons.Filled.Schedule,
-                        tr("Background updates", "Cập nhật nền"),
-                        tr("Checks twice a week and installs silently.", "Kiểm tra 2 lần mỗi tuần và tự cài cập nhật."),
-                        st.autoUpdate,
-                        privOk,
-                    ) { vm.setAutoUpdate(it) }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    SwitchRow(
-                        Icons.Filled.RocketLaunch,
-                        tr("Update on startup", "Cập nhật khi mở app"),
-                        tr("Checks and installs when this app opens.", "Kiểm tra và cài khi mở ứng dụng này."),
-                        st.autoUpdateOnStart,
-                        privOk,
-                    ) { vm.setAutoUpdateOnStart(it) }
-                    if (!privOk) {
+        item(key = "storage") {
+            SettingsCard(Icons.Filled.Storage, tr("Storage & cache", "Bộ nhớ & bộ nhớ đệm")) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
                         Text(
-                            tr("Requires Shizuku or Root mode.", "Cần chế độ Shizuku hoặc Root."),
+                            tr("Downloaded APKs", "APK đã tải"),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            if (cacheBytes > 0L) formatSize(cacheBytes)
+                            else tr("Empty (0 KB)", "Trống (0 KB)"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                }
-            }
-
-            item(key = "lang") {
-                SettingsCard(Icons.Filled.Language, tr("Language", "Ngôn ngữ")) {
-                    val langs = listOf(
-                        AppLang.SYSTEM to tr("System", "Hệ thống"),
-                        AppLang.ENGLISH to "English",
-                        AppLang.VIETNAMESE to "Tiếng Việt",
-                    )
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                        langs.forEachIndexed { i, (l, label) ->
-                            SegmentedButton(
-                                selected = Lang.current == l,
-                                onClick = { Lang.set(ctx, l) },
-                                shape = SegmentedButtonDefaults.itemShape(i, langs.size),
-                            ) { Text(label, maxLines = 1) }
-                        }
-                    }
-                }
-            }
-
-            item(key = "storage") {
-                SettingsCard(Icons.Filled.Storage, tr("Storage & cache", "Bộ nhớ & bộ nhớ đệm")) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    FilledTonalButton(
+                        onClick = {
+                            Repository.clearCache(ctx)
+                            cacheBytes = Repository.cacheSizeBytes(ctx)
+                        },
+                        enabled = cacheBytes > 0L,
+                        shape = CircleShape,
                     ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                tr("Downloaded APKs", "APK đã tải"),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Text(
-                                if (cacheBytes > 0L) formatSize(cacheBytes)
-                                else tr("Empty (0 KB)", "Trống (0 KB)"),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        FilledTonalButton(
-                            onClick = {
-                                Repository.clearCache(ctx)
-                                cacheBytes = Repository.cacheSizeBytes(ctx)
-                            },
-                            enabled = cacheBytes > 0L,
-                            shape = CircleShape,
-                        ) {
-                            Icon(Icons.Filled.DeleteOutline, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(tr("Clear cache", "Xóa bộ nhớ đệm"))
-                        }
+                        Icon(Icons.Filled.DeleteOutline, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(tr("Clear cache", "Xóa bộ nhớ đệm"))
                     }
                 }
             }
+        }
 
-            item(key = "about") {
-                SettingsCard(Icons.Filled.Info, tr("About", "Thông tin")) {
-                    MetaRow(tr("Version", "Phiên bản"), BuildConfig.VERSION_NAME, "arm64-v8a")
-                    MetaRow(tr("Repository", "Kho mã"), BuildConfig.GITHUB_REPO, null)
+        item(key = "about") {
+            SettingsCard(Icons.Filled.Info, tr("About", "Thông tin")) {
+                MetaRow(tr("Version", "Phiên bản"), BuildConfig.VERSION_NAME, "arm64-v8a")
+                MetaRow(tr("Repository", "Kho mã"), BuildConfig.GITHUB_REPO, null)
+                FilledTonalButton(
+                    onClick = {
+                        ctx.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/${BuildConfig.GITHUB_REPO}")),
+                        )
+                    },
+                    shape = CircleShape,
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_github),
+                        null,
+                        Modifier.size(ButtonDefaults.IconSize),
+                    )
+                    Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                    Text(tr("Open on GitHub", "Mở trên GitHub"))
                 }
+                Text(
+                    tr("Open source on GitHub • arm64-v8a", "Mã nguồn mở trên GitHub • arm64-v8a"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
