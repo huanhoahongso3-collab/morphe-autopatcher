@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -66,6 +67,7 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
@@ -166,8 +168,22 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         Lang.load(this)
+        ThemeMode.load(this)
         setContent {
-            val dark = isSystemInDarkTheme()
+            val systemDark = isSystemInDarkTheme()
+            val dark = when (ThemeMode.current) {
+                AppThemeMode.SYSTEM -> systemDark
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.DARK -> true
+            }
+            LaunchedEffect(dark) {
+                val style = if (dark) {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
             val scheme = if (Build.VERSION.SDK_INT >= 31) {
                 if (dark) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)
             } else if (dark) {
@@ -1875,6 +1891,25 @@ private fun SettingsTabContent(st: SettingsUi, vm: UpdaterViewModel) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+        }
+
+        item(key = "theme") {
+            SettingsCard(Icons.Filled.Palette, tr("Theme", "Giao diện")) {
+                val themes = listOf(
+                    AppThemeMode.SYSTEM to tr("System", "Hệ thống"),
+                    AppThemeMode.LIGHT to tr("Light", "Sáng"),
+                    AppThemeMode.DARK to tr("Dark", "Tối"),
+                )
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    themes.forEachIndexed { i, (mode, label) ->
+                        SegmentedButton(
+                            selected = ThemeMode.current == mode,
+                            onClick = { ThemeMode.set(ctx, mode) },
+                            shape = SegmentedButtonDefaults.itemShape(i, themes.size),
+                        ) { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    }
                 }
             }
         }

@@ -49,3 +49,19 @@ object Lang {
         AppLang.SYSTEM -> java.util.Locale.getDefault().language == "vi"   // anything else falls back to English
     }
 }
+
+enum class AppThemeMode { SYSTEM, LIGHT, DARK }
+
+object ThemeMode {
+    var current by androidx.compose.runtime.mutableStateOf(AppThemeMode.SYSTEM)
+
+    fun load(ctx: Context) {
+        val s = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).getString("theme", "SYSTEM")
+        current = runCatching { AppThemeMode.valueOf(s!!) }.getOrDefault(AppThemeMode.SYSTEM)
+    }
+
+    fun set(ctx: Context, mode: AppThemeMode) {
+        ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putString("theme", mode.name).apply()
+        current = mode
+    }
+}
