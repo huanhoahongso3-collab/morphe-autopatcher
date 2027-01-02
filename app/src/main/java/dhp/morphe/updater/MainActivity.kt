@@ -1789,7 +1789,7 @@ private fun SettingsTabContent(st: SettingsUi, vm: UpdaterViewModel) {
                             selected = st.mode == m,
                             onClick = { vm.setMode(m) },
                             shape = SegmentedButtonDefaults.itemShape(i, modes.size),
-                        ) { Text(label, maxLines = 1) }
+                        ) { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
                 }
                 val (statusMsg, ok) = when (st.mode) {
@@ -1849,7 +1849,7 @@ private fun SettingsTabContent(st: SettingsUi, vm: UpdaterViewModel) {
         item(key = "lang") {
             SettingsCard(Icons.Filled.Language, tr("Language", "Ngôn ngữ")) {
                 val langs = listOf(
-                    AppLang.SYSTEM to tr("System", "Theo hệ thống"),
+                    AppLang.SYSTEM to tr("System", "Hệ thống"),
                     AppLang.ENGLISH to "English",
                     AppLang.VIETNAMESE to "Tiếng Việt",
                 )
@@ -1859,7 +1859,7 @@ private fun SettingsTabContent(st: SettingsUi, vm: UpdaterViewModel) {
                             selected = Lang.current == l,
                             onClick = { Lang.set(ctx, l) },
                             shape = SegmentedButtonDefaults.itemShape(i, langs.size),
-                        ) { Text(label, maxLines = 1) }
+                        ) { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
                 }
             }
