@@ -23,7 +23,9 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +38,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,19 +47,28 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Schedule
@@ -66,7 +78,9 @@ import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SwapHoriz
@@ -82,6 +96,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -125,6 +140,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -187,7 +203,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class MainTab { INSTALLED, AVAILABLE, ORIGINAL, SETTINGS }
+private enum class MainTab { INSTALLED, AVAILABLE, ORIGINAL, ALL, SETTINGS }
 
 private fun repoUrl(repo: String): String {
     val r = repo.trim().trimEnd('/')
@@ -211,6 +227,7 @@ private fun tabTitle(tab: MainTab): String = when (tab) {
     MainTab.INSTALLED -> tr("App Updater", "Trình cập nhật")
     MainTab.AVAILABLE -> tr("Available", "Chưa cài đặt")
     MainTab.ORIGINAL -> tr("Original apps", "Ứng dụng gốc")
+    MainTab.ALL -> tr("All apps", "Tất cả ứng dụng")
     MainTab.SETTINGS -> tr("Settings", "Cài đặt")
 }
 
@@ -219,6 +236,7 @@ private fun tabLabel(tab: MainTab): String = when (tab) {
     MainTab.INSTALLED -> tr("Installed", "Đã cài")
     MainTab.AVAILABLE -> tr("Available", "Chưa cài")
     MainTab.ORIGINAL -> tr("Original", "Bản gốc")
+    MainTab.ALL -> tr("All", "Tất cả")
     MainTab.SETTINGS -> tr("Settings", "Cài đặt")
 }
 
@@ -226,6 +244,7 @@ private fun tabIcon(tab: MainTab, selected: Boolean): ImageVector = when (tab) {
     MainTab.INSTALLED -> if (selected) Icons.Filled.Verified else Icons.Outlined.Verified
     MainTab.AVAILABLE -> if (selected) Icons.Filled.Explore else Icons.Outlined.Explore
     MainTab.ORIGINAL -> if (selected) Icons.Filled.SwapHoriz else Icons.Outlined.SwapHoriz
+    MainTab.ALL -> if (selected) Icons.Filled.Apps else Icons.Outlined.Apps
     MainTab.SETTINGS -> if (selected) Icons.Filled.Settings else Icons.Outlined.Settings
 }
 
@@ -336,6 +355,23 @@ fun UpdaterScreen(vm: UpdaterViewModel = viewModel()) {
         st.items
             .filter { it.status == Status.CONFLICT }
             .sortedBy { it.name.lowercase() }
+    }
+    val allItems = remember(st.items) {
+        st.items.sortedWith(
+            compareBy(
+                {
+                    when {
+                        it.kind == Kind.MANAGER && it.status == Status.UPDATE -> 0
+                        it.status == Status.UPDATE -> 1
+                        it.status == Status.CONFLICT -> 2
+                        it.status == Status.UP_TO_DATE -> 3
+                        it.status == Status.NOT_INSTALLED -> 4
+                        else -> 5
+                    }
+                },
+                { it.name.lowercase() },
+            ),
+        )
     }
 
     val pending = remember(installedUpdates) {
@@ -528,7 +564,10 @@ fun UpdaterScreen(vm: UpdaterViewModel = viewModel()) {
                     },
                     actions = {
                         if (currentTab != MainTab.SETTINGS) {
-                            IconButton(onClick = vm::refresh) {
+                            FilledTonalIconButton(
+                                onClick = vm::refresh,
+                                modifier = Modifier.padding(end = 8.dp),
+                            ) {
                                 val spin = rememberInfiniteTransition(label = "spin")
                                 val angle by spin.animateFloat(
                                     0f,
@@ -649,6 +688,15 @@ fun UpdaterScreen(vm: UpdaterViewModel = viewModel()) {
                                     installingNotice = st.installingNotice,
                                     note = st.note,
                                     items = originalItems,
+                                    onAction = vm::update,
+                                    onUninstall = vm::requestUninstall,
+                                )
+                                MainTab.ALL -> AllTabContent(
+                                    loading = st.loading,
+                                    error = st.error,
+                                    installingNotice = st.installingNotice,
+                                    note = st.note,
+                                    items = allItems,
                                     onAction = vm::update,
                                     onUninstall = vm::requestUninstall,
                                 )
@@ -798,27 +846,40 @@ private fun StatusBanners(
 }
 
 @Composable
-private fun SectionHeader(title: String, count: Int) {
+private fun SectionHeader(title: String, count: Int, highlight: Boolean = false) {
     Row(
         Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        Box(
+            Modifier
+                .width(4.dp)
+                .height(16.dp)
+                .clip(CircleShape)
+                .background(
+                    if (highlight) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.outlineVariant,
+                ),
+        )
         Text(
             title,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (highlight) MaterialTheme.colorScheme.onSurface
+            else MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Surface(
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            color = if (highlight) MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surfaceContainerHighest,
         ) {
             Text(
                 count.toString(),
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (highlight) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
             )
         }
@@ -839,17 +900,25 @@ private fun EmptyStateCard(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            modifier = Modifier.size(64.dp),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.32f),
+            modifier = Modifier.size(84.dp),
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.size(30.dp),
-                )
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.size(60.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                }
             }
         }
         Text(
@@ -930,7 +999,7 @@ private fun InstalledTabContent(
         } else {
             if (updates.isNotEmpty()) {
                 item(key = "hdr_updates") {
-                    SectionHeader(tr("Updates available", "Có bản cập nhật"), updates.size)
+                    SectionHeader(tr("Updates available", "Có bản cập nhật"), updates.size, highlight = true)
                 }
                 items(updates, key = { it.id }) { item ->
                     ItemCard(
@@ -1082,6 +1151,53 @@ private fun OriginalTabContent(
 }
 
 @Composable
+private fun AllTabContent(
+    loading: Boolean,
+    error: String?,
+    installingNotice: String?,
+    note: String?,
+    items: List<Item>,
+    onAction: (Item) -> Unit,
+    onUninstall: (Item) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().alpha(if (loading) 0.72f else 1f),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 36.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (error != null || installingNotice != null || note != null) {
+            item(key = "banners") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StatusBanners(error, installingNotice, note)
+                }
+            }
+        }
+
+        if (items.isEmpty()) {
+            item(key = "empty_all") {
+                EmptyStateCard(
+                    icon = Icons.Outlined.Apps,
+                    title = tr("No apps found", "Không có ứng dụng nào"),
+                    subtitle = tr(
+                        "Pull down to refresh the latest release list.",
+                        "Kéo xuống để làm mới danh sách bản phát hành.",
+                    ),
+                )
+            }
+        } else {
+            items(items, key = { it.id }) { item ->
+                ItemCard(
+                    item = item,
+                    onAction = { onAction(item) },
+                    onUninstall = { onUninstall(item) },
+                    modifier = Modifier.animateItem(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun SummaryBanner(
     updates: Int,
     mods: Int,
@@ -1089,18 +1205,25 @@ private fun SummaryBanner(
     onTapOriginal: (() -> Unit)?,
 ) {
     val hasUpdates = updates > 0
-    val container = if (hasUpdates) MaterialTheme.colorScheme.primaryContainer
-    else MaterialTheme.colorScheme.surfaceContainerHigh
-    val content = if (hasUpdates) MaterialTheme.colorScheme.onPrimaryContainer
-    else MaterialTheme.colorScheme.onSurface
+    val cs = MaterialTheme.colorScheme
+    val gradient = if (hasUpdates) {
+        Brush.linearGradient(listOf(cs.primaryContainer, cs.tertiaryContainer.copy(alpha = 0.72f)))
+    } else {
+        Brush.linearGradient(listOf(cs.surfaceContainerHigh, cs.secondaryContainer.copy(alpha = 0.45f)))
+    }
+    val borderColor = if (hasUpdates) cs.primary.copy(alpha = 0.25f) else cs.outlineVariant.copy(alpha = 0.4f)
+    val content = if (hasUpdates) cs.onPrimaryContainer else cs.onSurface
 
     Surface(
         shape = RoundedCornerShape(28.dp),
-        color = container,
+        color = Color.Transparent,
+        border = BorderStroke(1.dp, borderColor),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
-            Modifier.padding(20.dp),
+            Modifier
+                .background(gradient)
+                .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Row(
@@ -1109,16 +1232,14 @@ private fun SummaryBanner(
             ) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
-                    color = if (hasUpdates) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.secondaryContainer,
+                    color = if (hasUpdates) cs.primary else cs.secondaryContainer,
                     modifier = Modifier.size(52.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             if (hasUpdates) Icons.Filled.AutoAwesome else Icons.Filled.CheckCircle,
                             contentDescription = null,
-                            tint = if (hasUpdates) MaterialTheme.colorScheme.onPrimary
-                            else MaterialTheme.colorScheme.onSecondaryContainer,
+                            tint = if (hasUpdates) cs.onPrimary else cs.onSecondaryContainer,
                             modifier = Modifier.size(26.dp),
                         )
                     }
@@ -1146,21 +1267,25 @@ private fun SummaryBanner(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 StatChip(
+                    icon = Icons.Filled.Verified,
                     label = tr("Mods", "Bản mod"),
                     value = mods.toString(),
                     highlight = hasUpdates,
                     modifier = Modifier.weight(1f),
                 )
                 StatChip(
+                    icon = Icons.Filled.SystemUpdate,
                     label = tr("Updates", "Cập nhật"),
                     value = updates.toString(),
                     highlight = hasUpdates,
                     modifier = Modifier.weight(1f),
                 )
                 StatChip(
+                    icon = Icons.Filled.SwapHoriz,
                     label = tr("Original", "Bản gốc"),
                     value = original.toString(),
                     highlight = hasUpdates,
+                    alert = onTapOriginal != null,
                     onClick = onTapOriginal,
                     modifier = Modifier.weight(1f),
                 )
@@ -1171,42 +1296,84 @@ private fun SummaryBanner(
 
 @Composable
 private fun StatChip(
+    icon: ImageVector,
     label: String,
     value: String,
     highlight: Boolean,
     modifier: Modifier = Modifier,
+    alert: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
+    val cs = MaterialTheme.colorScheme
     val clickableMod = if (onClick != null) {
         Modifier.clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button, onClick = onClick)
     } else {
         Modifier
     }
+    val bg = when {
+        alert -> cs.errorContainer.copy(alpha = 0.55f)
+        highlight -> cs.surface.copy(alpha = 0.62f)
+        else -> cs.surfaceContainerLow
+    }
+    val accent = if (alert) cs.onErrorContainer else cs.primary
+    val valueColor = if (alert) cs.onErrorContainer else cs.onSurface
+    val labelColor = if (alert) cs.onErrorContainer.copy(alpha = 0.85f) else cs.onSurfaceVariant
+
     Surface(
         modifier = modifier.then(clickableMod),
         shape = RoundedCornerShape(16.dp),
-        color = if (highlight) MaterialTheme.colorScheme.surface.copy(alpha = 0.58f)
-        else MaterialTheme.colorScheme.surfaceContainerLow,
+        color = bg,
     ) {
         Column(
-            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.Start,
+            Modifier.padding(horizontal = 11.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text(
-                value,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                Text(
+                    value,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = valueColor,
+                    modifier = Modifier.weight(1f),
+                )
+                if (onClick != null) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
             Text(
                 label,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (onClick != null) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = labelColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+private fun fallbackAppIcon(item: Item): ImageVector = when (item.kind) {
+    Kind.MANAGER -> Icons.Filled.SystemUpdate
+    Kind.MICROG -> Icons.Filled.Shield
+    Kind.APP -> when (item.id) {
+        "youtube" -> Icons.Filled.PlayArrow
+        "spotify" -> Icons.Filled.MusicNote
+        "google-photos" -> Icons.Filled.PhotoLibrary
+        "tiktok", "capcut" -> Icons.Filled.Movie
+        "proton-vpn" -> Icons.Filled.VpnKey
+        "block-blast" -> Icons.Filled.Extension
+        "facebook" -> Icons.Filled.Forum
+        "messenger", "zalo" -> Icons.Filled.Chat
+        "instagram", "locket" -> Icons.Filled.PhotoCamera
+        else -> Icons.Filled.Apps
     }
 }
 
@@ -1225,22 +1392,16 @@ private fun AppIconBadge(item: Item) {
             modifier = Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)),
         )
     } else {
-        val (icon, bg, fg) = when (item.kind) {
-            Kind.MANAGER -> Triple(
-                Icons.Filled.SystemUpdate,
-                MaterialTheme.colorScheme.primaryContainer,
-                MaterialTheme.colorScheme.onPrimaryContainer,
-            )
-            Kind.MICROG -> Triple(
-                Icons.Filled.Shield,
-                MaterialTheme.colorScheme.tertiaryContainer,
-                MaterialTheme.colorScheme.onTertiaryContainer,
-            )
-            Kind.APP -> Triple(
-                Icons.Filled.Apps,
-                MaterialTheme.colorScheme.secondaryContainer,
-                MaterialTheme.colorScheme.onSecondaryContainer,
-            )
+        val cs = MaterialTheme.colorScheme
+        val palette = listOf(
+            cs.primaryContainer to cs.onPrimaryContainer,
+            cs.secondaryContainer to cs.onSecondaryContainer,
+            cs.tertiaryContainer to cs.onTertiaryContainer,
+        )
+        val (bg, fg) = when (item.kind) {
+            Kind.MANAGER -> cs.primaryContainer to cs.onPrimaryContainer
+            Kind.MICROG -> cs.tertiaryContainer to cs.onTertiaryContainer
+            Kind.APP -> palette[(item.id.hashCode() and 0x7FFFFFFF) % palette.size]
         }
         Surface(
             shape = RoundedCornerShape(16.dp),
@@ -1248,7 +1409,7 @@ private fun AppIconBadge(item: Item) {
             modifier = Modifier.size(48.dp),
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(24.dp))
+                Icon(fallbackAppIcon(item), contentDescription = null, tint = fg, modifier = Modifier.size(24.dp))
             }
         }
     }
@@ -1258,15 +1419,22 @@ private fun AppIconBadge(item: Item) {
 fun ItemCard(item: Item, onAction: () -> Unit, onUninstall: () -> Unit, modifier: Modifier = Modifier) {
     val isUpdate = item.status == Status.UPDATE
     val isConflict = item.status == Status.CONFLICT
+    val cs = MaterialTheme.colorScheme
     val containerColor = when {
-        isUpdate -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-        isConflict -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
-        else -> MaterialTheme.colorScheme.surfaceContainerLow
+        isUpdate -> cs.primaryContainer.copy(alpha = 0.55f)
+        isConflict -> cs.errorContainer.copy(alpha = 0.35f)
+        else -> cs.surfaceContainerLow
+    }
+    val borderColor = when {
+        isUpdate -> cs.primary.copy(alpha = 0.35f)
+        isConflict -> cs.error.copy(alpha = 0.32f)
+        else -> cs.outlineVariant.copy(alpha = 0.32f)
     }
 
     Card(
         modifier = modifier.fillMaxWidth().animateContentSize(),
         colors = CardDefaults.cardColors(containerColor = containerColor),
+        border = BorderStroke(1.dp, borderColor),
         shape = RoundedCornerShape(24.dp),
     ) {
         Column(
@@ -1519,45 +1687,69 @@ private fun MetaRow(label: String, value: String, trailing: String?) {
     }
 }
 
+private data class PillStyle(
+    val text: String,
+    val icon: ImageVector,
+    val bg: Color,
+    val fg: Color,
+)
+
 @Composable
 private fun StatusPill(status: Status) {
-    val (text, bg, fg) = when (status) {
-        Status.UPDATE -> Triple(
+    val cs = MaterialTheme.colorScheme
+    val style = when (status) {
+        Status.UPDATE -> PillStyle(
             tr("Update available", "Có bản mới"),
-            MaterialTheme.colorScheme.primary,
-            MaterialTheme.colorScheme.onPrimary,
+            Icons.Filled.AutoAwesome,
+            cs.primary,
+            cs.onPrimary,
         )
-        Status.UP_TO_DATE -> Triple(
+        Status.UP_TO_DATE -> PillStyle(
             tr("Up to date", "Mới nhất"),
-            MaterialTheme.colorScheme.secondaryContainer,
-            MaterialTheme.colorScheme.onSecondaryContainer,
+            Icons.Filled.CheckCircle,
+            cs.secondaryContainer,
+            cs.onSecondaryContainer,
         )
-        Status.NOT_INSTALLED -> Triple(
+        Status.NOT_INSTALLED -> PillStyle(
             tr("Not installed", "Chưa cài"),
-            MaterialTheme.colorScheme.surfaceContainerHighest,
-            MaterialTheme.colorScheme.onSurfaceVariant,
+            Icons.Filled.Download,
+            cs.surfaceContainerHighest,
+            cs.onSurfaceVariant,
         )
-        Status.CONFLICT -> Triple(
+        Status.CONFLICT -> PillStyle(
             tr("Original app", "Bản gốc"),
-            MaterialTheme.colorScheme.error,
-            MaterialTheme.colorScheme.onError,
+            Icons.Filled.Warning,
+            cs.error,
+            cs.onError,
         )
-        Status.UNKNOWN -> Triple(
+        Status.UNKNOWN -> PillStyle(
             tr("Unknown", "Không rõ"),
-            MaterialTheme.colorScheme.surfaceContainerHighest,
-            MaterialTheme.colorScheme.onSurfaceVariant,
+            Icons.Filled.Info,
+            cs.surfaceContainerHighest,
+            cs.onSurfaceVariant,
         )
     }
-    Surface(shape = CircleShape, color = bg) {
-        Text(
-            text,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Medium,
-            color = fg,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+    Surface(shape = CircleShape, color = style.bg) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                style.icon,
+                contentDescription = null,
+                tint = style.fg,
+                modifier = Modifier.size(13.dp),
+            )
+            Text(
+                style.text,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                color = style.fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
