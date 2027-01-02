@@ -31,6 +31,7 @@ data class ManagerMeta(
 // ---- UI state ----
 enum class Kind { APP, MICROG, MANAGER }
 enum class Status { NOT_INSTALLED, UPDATE, UP_TO_DATE, UNKNOWN, CONFLICT }   // CONFLICT = original app with another signature is installed
+enum class ProgressStage { DOWNLOADING, DECRYPTING, INSTALLING }
 
 data class Item(
     val id: String,
@@ -52,4 +53,5 @@ data class Item(
     val downloaded: Boolean = false,
     val speedBytesPerSec: Long = 0L,
     val encrypted: Boolean = false,
+    val stage: ProgressStage = ProgressStage.DOWNLOADING,
 )

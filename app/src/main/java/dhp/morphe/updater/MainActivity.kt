@@ -1581,11 +1581,17 @@ fun ItemCard(item: Item, onAction: () -> Unit, onUninstall: () -> Unit, modifier
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                tr("Downloading ${(p * 100).toInt()}%", "Đang tải ${(p * 100).toInt()}%"),
+                                if (item.stage == ProgressStage.DECRYPTING) {
+                                    tr("Decrypting ${(p * 100).toInt()}%", "Đang giải mã ${(p * 100).toInt()}%")
+                                } else {
+                                    tr("Downloading ${(p * 100).toInt()}%", "Đang tải ${(p * 100).toInt()}%")
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            val spd = Repository.formatSpeed(item.speedBytesPerSec)
+                            val spd = if (item.stage == ProgressStage.DOWNLOADING) {
+                                Repository.formatSpeed(item.speedBytesPerSec)
+                            } else ""
                             if (spd.isNotEmpty()) {
                                 Text(
                                     spd,

@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.CipherInputStream
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 object Repository {
@@ -129,10 +130,10 @@ object Repository {
     }
 
     /** Verifies file existence, checksum (or size), and that Android can parse the APK archive for the expected package. */
-    fun isValidApk(ctx: Context, file: File, item: Item): Boolean {
+    fun isValidApk(ctx: Context, file: File, item: Item, precomputedSha256: String? = null): Boolean {
         if (!file.exists() || file.length() <= 0L) return false
         if (item.sha256 != null) {
-            val got = runCatching { sha256(file) }.getOrNull() ?: return false
+            val got = precomputedSha256 ?: runCatching { sha256(file) }.getOrNull() ?: return false
             if (!got.equals(item.sha256, ignoreCase = true)) return false
         } else if (item.size > 0 && file.length() != item.size) {
             return false
@@ -161,33 +162,88 @@ object Repository {
         runCatching { File(cacheDir(ctx), "${apkFile(ctx, item).name}.enc.part").delete() }
     }
 
-    private fun decryptAsset(ctx: Context, src: File, dst: File) {
+    private fun decryptAsset(ctx: Context, src: File, dst: File, onProgress: (Float) -> Unit): String {
         val certHex = certs(ctx, ctx.packageName)?.firstOrNull()
             ?: error("Missing app signature")
         val keyBytes = MessageDigest.getInstance("SHA-256")
             .digest("morphe-asset-v1:$certHex".toByteArray(Charsets.UTF_8))
+        val digest = MessageDigest.getInstance("SHA-256")
         val header = ByteArray(5)
-        val iv = ByteArray(12)
+        val totalLen = src.length()
         FileInputStream(src).use { raw ->
-            check(raw.read(header) == 5 && String(header, 0, 4, Charsets.US_ASCII) == "MENC" && header[4].toInt() == 1) {
+            check(raw.read(header) == 5 && String(header, 0, 4, Charsets.US_ASCII) == "MENC") {
                 "Invalid encrypted header"
             }
-            check(raw.read(iv) == 12) { "Truncated IV" }
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
-            cipher.updateAAD(header)
-            CipherInputStream(raw, cipher).use { dec ->
+            val version = header[4].toInt()
+            if (version == 2) {
+                val iv = ByteArray(16)
+                check(raw.read(iv) == 16) { "Truncated IV" }
+                val payloadTotal = (totalLen - 21L).coerceAtLeast(1L)
+                val cipher = Cipher.getInstance("AES/CTR/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), IvParameterSpec(iv))
+                val inBuf = ByteArray(256 * 1024)
+                val outBuf = ByteArray(256 * 1024 + cipher.blockSize)
+                var done = 0L
+                var lastReportMs = 0L
+                onProgress(0f)
                 FileOutputStream(dst).use { out ->
-                    val buf = ByteArray(64 * 1024)
                     while (true) {
-                        val n = dec.read(buf)
+                        val n = raw.read(inBuf)
                         if (n < 0) break
-                        out.write(buf, 0, n)
+                        val decLen = cipher.update(inBuf, 0, n, outBuf, 0)
+                        if (decLen > 0) {
+                            digest.update(outBuf, 0, decLen)
+                            out.write(outBuf, 0, decLen)
+                        }
+                        done += n
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (now - lastReportMs >= 100L) {
+                            lastReportMs = now
+                            onProgress((done.toFloat() / payloadTotal).coerceIn(0f, 1f))
+                        }
+                    }
+                    val tailLen = cipher.doFinal(outBuf, 0)
+                    if (tailLen > 0) {
+                        digest.update(outBuf, 0, tailLen)
+                        out.write(outBuf, 0, tailLen)
                     }
                     out.flush()
                 }
+                onProgress(1f)
+            } else if (version == 1) {
+                val iv = ByteArray(12)
+                check(raw.read(iv) == 12) { "Truncated IV" }
+                val payloadTotal = (totalLen - 17L - 16L).coerceAtLeast(1L)
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
+                cipher.updateAAD(header)
+                val buf = ByteArray(256 * 1024)
+                var done = 0L
+                var lastReportMs = 0L
+                onProgress(0f)
+                CipherInputStream(raw, cipher).use { dec ->
+                    FileOutputStream(dst).use { out ->
+                        while (true) {
+                            val n = dec.read(buf)
+                            if (n < 0) break
+                            digest.update(buf, 0, n)
+                            out.write(buf, 0, n)
+                            done += n
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (now - lastReportMs >= 100L) {
+                                lastReportMs = now
+                                onProgress((done.toFloat() / payloadTotal).coerceIn(0f, 1f))
+                            }
+                        }
+                        out.flush()
+                    }
+                }
+                onProgress(1f)
+            } else {
+                error("Unsupported encrypted version: $version")
             }
         }
+        return digest.digest().joinToString("") { b -> "%02x".format(b) }
     }
 
     /** Clears all cached APKs and partial downloads in the updates cache directory. */
@@ -270,14 +326,14 @@ object Repository {
         ctx: Context,
         item: Item,
         forceRedownload: Boolean = false,
-        onProgress: (Float, Long) -> Unit,
+        onProgress: (Float, Long, ProgressStage) -> Unit,
     ): File = withContext(Dispatchers.IO) {
         if (forceRedownload) {
             deleteCachedApk(ctx, item)
         } else {
             // Reuse verified cached APK without redownloading.
             cachedApk(ctx, item)?.let {
-                onProgress(1f, 0L)
+                onProgress(1f, 0L, ProgressStage.DOWNLOADING)
                 return@withContext it
             }
         }
@@ -292,19 +348,29 @@ object Repository {
             it.name.startsWith(prefix) && it.name != out.name && it.name != part.name && it.name != encPart.name
         }?.forEach { it.delete() }
 
+        var precomputedSha256: String? = null
         if (item.encrypted) {
-            downloadToPart(item, encPart, allowRetry416 = true, onProgress = onProgress)
-            runCatching { decryptAsset(ctx, encPart, part) }.onFailure { e ->
+            downloadToPart(item, encPart, allowRetry416 = true) { p, bps ->
+                onProgress(p, bps, ProgressStage.DOWNLOADING)
+            }
+            val decSha = runCatching {
+                decryptAsset(ctx, encPart, part) { p ->
+                    onProgress(p, 0L, ProgressStage.DECRYPTING)
+                }
+            }.getOrElse { e ->
                 encPart.delete()
                 part.delete()
                 error(tr("Decryption failed: ${e.message}", "Giải mã tệp thất bại: ${e.message}"))
             }
             encPart.delete()
+            precomputedSha256 = decSha
         } else {
-            downloadToPart(item, part, allowRetry416 = true, onProgress = onProgress)
+            downloadToPart(item, part, allowRetry416 = true) { p, bps ->
+                onProgress(p, bps, ProgressStage.DOWNLOADING)
+            }
         }
 
-        if (!isValidApk(ctx, part, item)) {
+        if (!isValidApk(ctx, part, item, precomputedSha256 = precomputedSha256)) {
             part.delete()
             error(tr("Downloaded APK is corrupted", "Tệp APK tải về bị hỏng"))
         }
@@ -314,7 +380,7 @@ object Repository {
             part.copyTo(out, overwrite = true)
             part.delete()
         }
-        onProgress(1f, 0L)
+        onProgress(1f, 0L, ProgressStage.DOWNLOADING)
         out
     }
 

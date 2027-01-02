@@ -16,17 +16,24 @@ object AutoUpdate {
         for ((idx, it) in sorted.withIndex()) {
             val step = "(${idx + 1}/${sorted.size}) "
             var lastPct = -1
+            var lastStage = ProgressStage.DOWNLOADING
             var lastNotifMs = 0L
             val file = runCatching {
-                Repository.download(ctx, it) { p, bps ->
+                Repository.download(ctx, it) { p, bps, stage ->
                     val pct = (p * 100).toInt()
                     val now = android.os.SystemClock.elapsedRealtime()
-                    if (pct != lastPct || now - lastNotifMs >= 500L) {
+                    if (stage != lastStage || pct != lastPct || now - lastNotifMs >= 500L) {
+                        lastStage = stage
                         lastPct = pct
                         lastNotifMs = now
-                        val spd = Repository.formatSpeed(bps)
-                        val base = tr("Downloading $pct%", "Đang tải $pct%")
-                        Notifier.progress(ctx, "$step${it.name}", if (spd.isNotEmpty()) "$base • $spd" else base, pct)
+                        val text = if (stage == ProgressStage.DECRYPTING) {
+                            tr("Decrypting $pct%", "Đang giải mã $pct%")
+                        } else {
+                            val spd = Repository.formatSpeed(bps)
+                            val base = tr("Downloading $pct%", "Đang tải $pct%")
+                            if (spd.isNotEmpty()) "$base • $spd" else base
+                        }
+                        Notifier.progress(ctx, "$step${it.name}", text, pct)
                     }
                 }
             }.getOrNull()
@@ -42,17 +49,24 @@ object AutoUpdate {
                 if ("parse_failed" in low || "invalid_apk" in low || "parse" in low || "corrupt" in low) {
                     Repository.deleteCachedApk(ctx, it)
                     lastPct = -1
+                    lastStage = ProgressStage.DOWNLOADING
                     lastNotifMs = 0L
                     val fresh = runCatching {
-                        Repository.download(ctx, it, forceRedownload = true) { p, bps ->
+                        Repository.download(ctx, it, forceRedownload = true) { p, bps, stage ->
                             val pct = (p * 100).toInt()
                             val now = android.os.SystemClock.elapsedRealtime()
-                            if (pct != lastPct || now - lastNotifMs >= 500L) {
+                            if (stage != lastStage || pct != lastPct || now - lastNotifMs >= 500L) {
+                                lastStage = stage
                                 lastPct = pct
                                 lastNotifMs = now
-                                val spd = Repository.formatSpeed(bps)
-                                val base = tr("Downloading $pct%", "Đang tải $pct%")
-                                Notifier.progress(ctx, "$step${it.name}", if (spd.isNotEmpty()) "$base • $spd" else base, pct)
+                                val text = if (stage == ProgressStage.DECRYPTING) {
+                                    tr("Decrypting $pct%", "Đang giải mã $pct%")
+                                } else {
+                                    val spd = Repository.formatSpeed(bps)
+                                    val base = tr("Downloading $pct%", "Đang tải $pct%")
+                                    if (spd.isNotEmpty()) "$base • $spd" else base
+                                }
+                                Notifier.progress(ctx, "$step${it.name}", text, pct)
                             }
                         }
                     }.getOrNull()

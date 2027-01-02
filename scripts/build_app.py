@@ -413,19 +413,25 @@ def signing_cert_sha256():
 
 
 def encrypt_asset(src_apk, dst_bin):
-    """Encrypt an APK with AES-256-GCM keyed from the release signing cert SHA-256."""
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    """Stream-encrypt an APK with AES-256-CTR (MENC v2) keyed from the release signing cert SHA-256."""
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
     cert_hex = signing_cert_sha256()
     key = hashlib.sha256(f"morphe-asset-v1:{cert_hex}".encode("utf-8")).digest()
-    header = b"MENC\x01"
-    iv = os.urandom(12)
-    plaintext = Path(src_apk).read_bytes()
-    ct_and_tag = AESGCM(key).encrypt(iv, plaintext, header)
-    with open(dst_bin, "wb") as f:
-        f.write(header)
-        f.write(iv)
-        f.write(ct_and_tag)
+    header = b"MENC\x02"
+    iv = os.urandom(16)
+    encryptor = Cipher(algorithms.AES(key), modes.CTR(iv)).encryptor()
+    with open(src_apk, "rb") as fin, open(dst_bin, "wb") as fout:
+        fout.write(header)
+        fout.write(iv)
+        while True:
+            chunk = fin.read(1 << 20)
+            if not chunk:
+                break
+            fout.write(encryptor.update(chunk))
+        tail = encryptor.finalize()
+        if tail:
+            fout.write(tail)
 
 
 def main():
@@ -491,7 +497,9 @@ def main():
         if os.path.exists(a.prev):
             prev = next((x for x in json.load(open(a.prev)).get("apps", []) if x["id"] == app["id"]), {})
         prev_asset_ok = bool(prev.get("asset")) and (Path(a.prev).parent / prev["asset"]).exists()
-        prev_encrypt_ok = bool(prev.get("encrypted")) == bool(app.get("encrypt"))
+        prev_encrypt_ok = bool(prev.get("encrypted")) == bool(app.get("encrypt")) and (
+            not app.get("encrypt") or prev.get("encVersion") == 2
+        )
         newest = cands[0][0]
         if not is_lspatch and not app.get("latest") and not a.force and prev_asset_ok and prev_encrypt_ok and prev.get("patchesVersion") == tag and (app.get("any_version") or prev.get("appVersion") == newest):
             status(status="skipped", reason="no change", patchesVersion=tag, appVersion=newest)
@@ -602,7 +610,7 @@ def main():
             "patchesRepo": patches_repo, "patchesVersion": tag,
             "asset": asset, "sha256": plain_sha256, "size": final.stat().st_size,
             "source": provider,
-            **({"encrypted": True} if encrypted else {}),
+            **({"encrypted": True, "encVersion": 2} if encrypted else {}),
         }
         json.dump(meta, open(out / "meta.json", "w"), indent=2)
         status(status="built", **{k: meta[k] for k in ("appVersion", "patchesVersion")})

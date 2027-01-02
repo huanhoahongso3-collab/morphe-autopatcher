@@ -51,6 +51,7 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
     private val lastErrors = ConcurrentHashMap<String, String>()
     private val activeProgress = ConcurrentHashMap<String, Float>()
     private val activeSpeed = ConcurrentHashMap<String, Long>()
+    private val activeStage = ConcurrentHashMap<String, ProgressStage>()
     private val preInstallUpdateTime = ConcurrentHashMap<String, Long>()
     private val queueLock = Any()
     private val pendingInstallQueue = ArrayDeque<Pair<Item, File>>()
@@ -104,6 +105,7 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
             progress = activeProgress[i.id],
             error = lastErrors[i.id],
             speedBytesPerSec = activeSpeed[i.id] ?: 0L,
+            stage = activeStage[i.id] ?: ProgressStage.DOWNLOADING,
         )
     }
 
@@ -153,15 +155,32 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- progress & state helpers ----
-    private fun setProgress(id: String, p: Float?, speedBps: Long = 0L) {
+    private fun setProgress(
+        id: String,
+        p: Float?,
+        speedBps: Long = 0L,
+        stage: ProgressStage = ProgressStage.DOWNLOADING,
+    ) {
         if (p == null) {
             activeProgress.remove(id)
             activeSpeed.remove(id)
+            activeStage.remove(id)
         } else {
             activeProgress[id] = p
-            if (p >= 0f && speedBps > 0L) activeSpeed[id] = speedBps else activeSpeed.remove(id)
+            activeStage[id] = stage
+            if (p >= 0f && stage == ProgressStage.DOWNLOADING && speedBps > 0L) {
+                activeSpeed[id] = speedBps
+            } else {
+                activeSpeed.remove(id)
+            }
         }
-        patch(id) { it.copy(progress = p, speedBytesPerSec = if (p != null && p >= 0f) speedBps else 0L) }
+        patch(id) {
+            it.copy(
+                progress = p,
+                stage = stage,
+                speedBytesPerSec = if (p != null && p >= 0f && stage == ProgressStage.DOWNLOADING) speedBps else 0L,
+            )
+        }
     }
 
     private fun patch(id: String, f: (Item) -> Item) =
@@ -340,24 +359,26 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
         patch(item.id) { it.copy(error = null) }
         setProgress(item.id, 0f)
         var lastPct = -1
+        var lastStage = ProgressStage.DOWNLOADING
         var lastNotifMs = 0L
 
         val file = runCatching {
-            Repository.download(ctx, item, forceRedownload = false) { p, bps ->
-                setProgress(item.id, p, bps)
+            Repository.download(ctx, item, forceRedownload = false) { p, bps, stage ->
+                setProgress(item.id, p, bps, stage)
                 val pct = (p * 100).toInt()
                 val now = android.os.SystemClock.elapsedRealtime()
-                if (pct != lastPct || now - lastNotifMs >= 500L) {
+                if (stage != lastStage || pct != lastPct || now - lastNotifMs >= 500L) {
+                    lastStage = stage
                     lastPct = pct
                     lastNotifMs = now
-                    val spd = Repository.formatSpeed(bps)
-                    val base = tr("Downloading $pct%", "Đang tải $pct%")
-                    Notifier.progress(
-                        ctx,
-                        "$stepLabel${item.name}",
-                        if (spd.isNotEmpty()) "$base • $spd" else base,
-                        pct,
-                    )
+                    val text = if (stage == ProgressStage.DECRYPTING) {
+                        tr("Decrypting $pct%", "Đang giải mã $pct%")
+                    } else {
+                        val spd = Repository.formatSpeed(bps)
+                        val base = tr("Downloading $pct%", "Đang tải $pct%")
+                        if (spd.isNotEmpty()) "$base • $spd" else base
+                    }
+                    Notifier.progress(ctx, "$stepLabel${item.name}", text, pct)
                 }
             }
         }.getOrElse { e ->
@@ -376,36 +397,38 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
         val silent = mode0 != InstallMode.NORMAL && withContext(Dispatchers.IO) { Privileged.usable(mode0) }
 
         if (silent) {
-            setProgress(item.id, -1f)
+            setProgress(item.id, -1f, stage = ProgressStage.INSTALLING)
             Notifier.progress(ctx, "$stepLabel${item.name}", tr("Installing…", "Đang cài đặt…"), null)
             var (ok, msg, status) = installPrivilegedSuspend(mode0, file)
             if (!ok && isCorruptInstallError(status, msg)) {
                 Repository.deleteCachedApk(ctx, item)
                 lastPct = -1
+                lastStage = ProgressStage.DOWNLOADING
                 lastNotifMs = 0L
                 setProgress(item.id, 0f)
                 val fresh = runCatching {
-                    Repository.download(ctx, item, forceRedownload = true) { p, bps ->
-                        setProgress(item.id, p, bps)
+                    Repository.download(ctx, item, forceRedownload = true) { p, bps, stage ->
+                        setProgress(item.id, p, bps, stage)
                         val pct = (p * 100).toInt()
                         val now = android.os.SystemClock.elapsedRealtime()
-                        if (pct != lastPct || now - lastNotifMs >= 500L) {
+                        if (stage != lastStage || pct != lastPct || now - lastNotifMs >= 500L) {
+                            lastStage = stage
                             lastPct = pct
                             lastNotifMs = now
-                            val spd = Repository.formatSpeed(bps)
-                            val base = tr("Downloading $pct%", "Đang tải $pct%")
-                            Notifier.progress(
-                                ctx,
-                                "$stepLabel${item.name}",
-                                if (spd.isNotEmpty()) "$base • $spd" else base,
-                                pct,
-                            )
+                            val text = if (stage == ProgressStage.DECRYPTING) {
+                                tr("Decrypting $pct%", "Đang giải mã $pct%")
+                            } else {
+                                val spd = Repository.formatSpeed(bps)
+                                val base = tr("Downloading $pct%", "Đang tải $pct%")
+                                if (spd.isNotEmpty()) "$base • $spd" else base
+                            }
+                            Notifier.progress(ctx, "$stepLabel${item.name}", text, pct)
                         }
                     }
                 }.getOrNull()
                 if (fresh != null) {
                     patch(item.id) { it.copy(downloaded = true) }
-                    setProgress(item.id, -1f)
+                    setProgress(item.id, -1f, stage = ProgressStage.INSTALLING)
                     Notifier.progress(ctx, "$stepLabel${item.name}", tr("Installing…", "Đang cài đặt…"), null)
                     val retry = installPrivilegedSuspend(mode0, fresh)
                     ok = retry.first
@@ -495,7 +518,7 @@ class UpdaterViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         preInstallUpdateTime[item.id] = Installer.lastUpdateTime(ctx, item.pkg)
-        setProgress(item.id, -1f)
+        setProgress(item.id, -1f, stage = ProgressStage.INSTALLING)
         Notifier.progress(
             ctx,
             "$stepLabel${item.name}",
